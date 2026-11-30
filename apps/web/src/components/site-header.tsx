@@ -32,11 +32,18 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@workspace/ui/components/dropdown-menu"
 import { Input } from "@workspace/ui/components/input"
 import { Separator } from "@workspace/ui/components/separator"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@workspace/ui/components/sheet"
 import { SidebarTrigger } from "@workspace/ui/components/sidebar"
 
 import { useTheme } from "@/components/theme-provider"
@@ -79,18 +86,20 @@ export function SiteHeader({
   const isDark = resolvedTheme === "dark"
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const [scenarioDraftName, setScenarioDraftName] = React.useState("")
+  const [sheetOpen, setSheetOpen] = React.useState(false)
   const activeComparison = scenarios.find(
     (scenario) => scenario.id === comparisonScenarioId
   )
 
-  const submitSaveScenario = () => {
+  const submitSaveScenario = (event?: React.FormEvent) => {
+    event?.preventDefault()
     const chosenName = scenarioDraftName.trim() || defaultScenarioName
     onSaveScenario(chosenName)
     setScenarioDraftName("")
   }
 
   return (
-    <header className="sticky top-0 z-20 flex h-(--header-height) shrink-0 items-center border-b bg-background/85 backdrop-blur-xl transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-(--header-height)">
+    <header className="sticky top-0 z-20 flex h-(--header-height) shrink-0 items-center border-b bg-background/85 backdrop-blur-xl transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-(--header-height) print:hidden">
       <div className="flex w-full items-center gap-2 px-4 lg:px-6">
         <SidebarTrigger className="-ml-1" />
         <Separator
@@ -130,133 +139,143 @@ export function SiteHeader({
             </Badge>
           )}
 
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button variant="outline" size="sm" />}
-            >
+          <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+            <SheetTrigger render={<Button variant="outline" size="sm" />}>
               <FolderKanbanIcon data-icon="inline-start" />
               <span className="hidden md:inline">Scenarios</span>
-              <ChevronDownIcon data-icon="inline-end" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-84">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>
-                  Reference & saved scenarios
-                </DropdownMenuLabel>
+              <Badge variant="secondary" className="ml-0.5 px-1.5 font-mono">
+                {scenarios.length}
+              </Badge>
+            </SheetTrigger>
+            <SheetContent
+              side="right"
+              className="w-full gap-0 sm:max-w-md"
+            >
+              <SheetHeader className="border-b">
+                <SheetTitle>Scenario Manager</SheetTitle>
+                <SheetDescription>
+                  Save your active configuration, load reference NVMe / HDD
+                  presets, or pin a baseline for side-by-side comparison.
+                </SheetDescription>
+              </SheetHeader>
+
+              <form
+                onSubmit={submitSaveScenario}
+                className="flex flex-col gap-2 border-b bg-muted/20 p-4"
+              >
+                <label
+                  htmlFor="scenario-save-name"
+                  className="text-xs font-medium"
+                >
+                  Save active configuration
+                </label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="scenario-save-name"
+                    value={scenarioDraftName}
+                    onChange={(event) =>
+                      setScenarioDraftName(event.target.value)
+                    }
+                    placeholder={defaultScenarioName}
+                    className="h-8 text-xs"
+                  />
+                  <Button type="submit" size="sm">
+                    <BookmarkPlusIcon data-icon="inline-start" />
+                    Save
+                  </Button>
+                </div>
+              </form>
+
+              <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-4">
                 {scenarios.map((scenario) => {
                   const isComparing = scenario.id === comparisonScenarioId
 
                   return (
                     <div
                       key={scenario.id}
-                      className="flex items-center justify-between gap-1 px-1 py-0.5"
+                      className="flex flex-col gap-2 rounded-lg border bg-card p-3"
                     >
-                      <DropdownMenuItem
-                        className="min-w-0 flex-1"
-                        onClick={() => onLoadScenario(scenario)}
-                      >
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className="flex items-center gap-1.5 truncate font-medium">
-                            {scenario.name}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold">
+                            <span className="truncate">{scenario.name}</span>
                             {scenario.isPreset ? (
                               <Badge
                                 variant="outline"
-                                className="text-[0.55rem]"
+                                className="shrink-0 text-[0.55rem]"
                               >
                                 Preset
                               </Badge>
                             ) : null}
-                          </span>
-                          <span className="truncate text-[0.625rem] text-muted-foreground">
+                          </div>
+                          <p className="mt-0.5 text-[0.625rem] leading-relaxed text-muted-foreground">
                             {scenario.description}
-                          </span>
-                        </span>
-                      </DropdownMenuItem>
-                      <Button
-                        size="icon-sm"
-                        variant={isComparing ? "secondary" : "ghost"}
-                        title={
-                          isComparing
-                            ? "Clear comparison baseline"
-                            : `Compare active model against ${scenario.name}`
-                        }
-                        aria-label={
-                          isComparing
-                            ? "Clear comparison baseline"
-                            : `Compare active model against ${scenario.name}`
-                        }
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onCompareScenario(isComparing ? null : scenario.id)
-                        }}
-                      >
-                        {isComparing ? (
-                          <CheckIcon data-icon="inline-start" />
-                        ) : (
-                          <GitCompareArrowsIcon data-icon="inline-start" />
-                        )}
-                      </Button>
-                      {!scenario.isPreset ? (
+                          </p>
+                        </div>
+                        {!scenario.isPreset ? (
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            title={`Delete ${scenario.name}`}
+                            aria-label={`Delete ${scenario.name}`}
+                            onClick={() => onDeleteScenario(scenario.id)}
+                          >
+                            <Trash2Icon data-icon="inline-start" />
+                          </Button>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          title={`Delete ${scenario.name}`}
-                          aria-label={`Delete ${scenario.name}`}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            onDeleteScenario(scenario.id)
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            onLoadScenario(scenario)
+                            setSheetOpen(false)
                           }}
                         >
-                          <Trash2Icon data-icon="inline-start" />
+                          Load scenario
                         </Button>
-                      ) : null}
+                        <Button
+                          size="sm"
+                          variant={isComparing ? "secondary" : "ghost"}
+                          onClick={() =>
+                            onCompareScenario(isComparing ? null : scenario.id)
+                          }
+                        >
+                          {isComparing ? (
+                            <>
+                              <CheckIcon data-icon="inline-start" />
+                              Comparing
+                            </>
+                          ) : (
+                            <>
+                              <GitCompareArrowsIcon data-icon="inline-start" />
+                              Compare
+                            </>
+                          )}
+                        </Button>
+                      </div>
                     </div>
                   )
                 })}
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <div
-                className="flex flex-col gap-1.5 p-2"
-                onKeyDown={(event) => event.stopPropagation()}
-              >
-                <span className="text-[0.625rem] font-medium text-muted-foreground">
-                  Save active configuration
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    value={scenarioDraftName}
-                    onChange={(event) =>
-                      setScenarioDraftName(event.target.value)
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault()
-                        submitSaveScenario()
-                      }
-                    }}
-                    placeholder={defaultScenarioName}
-                    aria-label="Scenario name"
-                    className="h-7 text-xs"
-                  />
-                  <Button size="sm" onClick={submitSaveScenario}>
-                    <BookmarkPlusIcon data-icon="inline-start" />
-                    Save
+              </div>
+
+              {comparisonScenarioId ? (
+                <div className="border-t p-4">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => onCompareScenario(null)}
+                  >
+                    <GitCompareArrowsIcon data-icon="inline-start" />
+                    Clear active comparison baseline
                   </Button>
                 </div>
-              </div>
-              {comparisonScenarioId ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem onClick={() => onCompareScenario(null)}>
-                      <GitCompareArrowsIcon />
-                      Clear comparison baseline
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                </>
               ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
+            </SheetContent>
+          </Sheet>
 
           <Button
             variant="ghost"

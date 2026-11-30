@@ -27,8 +27,8 @@ import {
 } from "@workspace/ui/components/sidebar"
 
 import {
-  formatCapacity,
   formatCurrency,
+  formatEffectiveCapacity,
   type SectionId,
   type TcoResults,
 } from "@/lib/tco-model"
@@ -86,8 +86,8 @@ function NavigationGroup({
                   <span>{item.label}</span>
                 </SidebarMenuButton>
                 {item.id === "summary" ? (
-                  <SidebarMenuBadge>
-                    {formatCurrency(summaryValue, 2)}
+                  <SidebarMenuBadge title="Cost per utilized effective TB per month">
+                    {formatCurrency(summaryValue, 2)}/TBe
                   </SidebarMenuBadge>
                 ) : null}
               </SidebarMenuItem>
@@ -118,7 +118,7 @@ export function AppSidebar({
   }
 
   return (
-    <Sidebar collapsible="icon" {...props}>
+    <Sidebar collapsible="icon" className="print:hidden" {...props}>
       <SidebarHeader className="p-2">
         <SidebarMenu>
           <SidebarMenuItem>
@@ -181,7 +181,7 @@ export function AppSidebar({
             <SidebarMenuButton
               size="lg"
               variant="outline"
-              tooltip={`${formatCapacity(tcoResults.effectiveCapacityTB)} utilized effective capacity`}
+              tooltip={`${formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} utilized effective capacity`}
               onClick={() => changeSection("summary")}
             >
               <BoxesIcon />
@@ -191,7 +191,7 @@ export function AppSidebar({
                   <Badge variant="secondary">Synced</Badge>
                 </span>
                 <span className="truncate font-mono text-[0.625rem] text-sidebar-foreground/60">
-                  {formatCapacity(tcoResults.effectiveCapacityTB)} ·{" "}
+                  {formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} ·{" "}
                   {tcoResults.rackCount} rack
                   {tcoResults.rackCount === 1 ? "" : "s"}
                 </span>

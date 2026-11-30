@@ -143,3 +143,17 @@
     background-position: -1px -1px;
   }
 }
+
+@media print {
+  .tco-grid {
+    background-image: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+  [data-slot="card"] {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+}

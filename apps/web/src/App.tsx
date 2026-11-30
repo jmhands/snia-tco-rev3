@@ -14,6 +14,7 @@ import {
   calculateTco,
   decodeModelFromUrlParam,
   encodeModelToUrlParam,
+  escapeCsv,
   formatCapacity,
   sanitizeModel,
   type SavedScenario,
@@ -94,13 +95,6 @@ function loadSavedScenarios(): SavedScenario[] {
   } catch {
     return []
   }
-}
-
-function escapeCsv(value: string | number) {
-  const serialized = String(value)
-  return /[",\n]/.test(serialized)
-    ? `"${serialized.replaceAll('"', '""')}"`
-    : serialized
 }
 
 export function App() {
@@ -350,8 +344,20 @@ export function App() {
       ["Total drives", results.totalDrives],
       ["NVMe SSD drives deployed", results.nvmeDriveCount],
       ["HDD drives deployed", results.hddDriveCount],
+      ["Capacity-tier drives", results.capacityDriveCount],
+      ["Cache / metadata-tier drives", results.cacheDriveCount],
       ["NVMe raw capacity (TB)", results.nvmeRawCapacityTB],
       ["HDD raw capacity (TB)", results.hddRawCapacityTB],
+      ["Cache / metadata raw capacity (TB)", results.cacheRawCapacityTB],
+      ["Negotiated host NIC speed (Gbps)", results.negotiatedNicSpeedGbps],
+      ["Effective cluster read bandwidth (GB/s)", results.effectiveClusterBandwidthGBps],
+      ["Aggregate media read bandwidth (GB/s)", results.aggregateMediaReadGBps],
+      ["Aggregate media write bandwidth (GB/s)", results.aggregateMediaWriteGBps],
+      ["Cluster random IOPS", results.aggregateRandomIops],
+      ["Random IOPS per effective TB", results.iopsPerEffectiveTB],
+      ["Watts per effective TB", results.wattsPerEffectiveTB],
+      ["Max IT power per rack ceiling (kW)", model.cluster.maxPowerKwPerRack ?? 0],
+      ["Rack limiting factor", results.rackLimitingFactor],
       ["Weighted drive AFR (%)", results.weightedAfrPercent],
       ["Deployment term (years)", model.workload.termYears],
       [

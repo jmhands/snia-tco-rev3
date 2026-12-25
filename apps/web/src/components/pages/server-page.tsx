@@ -194,10 +194,10 @@ export function ServerPage({
             <CardHeader>
               <CardTitle>Drive mix & tier roles</CardTitle>
               <CardDescription>
-                Combine NVMe SSD and HDD profiles (up to 108 bays/node). Mark
-                hybrid flash tiers as <strong>Cache / Metadata</strong> to
-                exclude them from usable pool capacity while keeping their
-                CapEx, power, and IOPS in TCO.
+                Combine NVMe SSD profiles (up to 108 bays/node). Mark hybrid
+                flash tiers as <strong>Cache / Metadata</strong> to exclude them
+                from usable pool capacity while keeping their CapEx, power, and
+                IOPS in TCO.
               </CardDescription>
               {availableDrives.length ? (
                 <CardAction>
@@ -221,8 +221,8 @@ export function ServerPage({
                     </EmptyMedia>
                     <EmptyTitle>No drives available</EmptyTitle>
                     <EmptyDescription>
-                      Create one or more NVMe or HDD profiles in Drive Config
-                      before assembling this server.
+                      Create one or more NVMe profiles in Drive Config before
+                      assembling this server.
                     </EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
@@ -262,7 +262,7 @@ export function ServerPage({
                         <CardContent className="flex flex-col gap-4">
                           <SliderField
                             label="Drives per server"
-                            description="Quantity of this media profile installed in every server (up to 108 bays for dense HDD chassis)."
+                            description="Quantity of this media profile installed in every server (up to 108 bays per chassis)."
                             value={allocation.count}
                             min={1}
                             max={108}
@@ -280,8 +280,7 @@ export function ServerPage({
                               value={[role]}
                               onValueChange={(values) => {
                                 const nextRole = values[0] as
-                                  | DriveTierRole
-                                  | undefined
+                                  DriveTierRole | undefined
                                 if (nextRole) {
                                   updateDriveAllocation(drive.id, {
                                     role: nextRole,
@@ -329,8 +328,8 @@ export function ServerPage({
                     </EmptyMedia>
                     <EmptyTitle>No drives in this server</EmptyTitle>
                     <EmptyDescription>
-                      Add a configured NVMe or HDD drive type to populate this
-                      storage server.
+                      Add a configured NVMe drive type to populate this storage
+                      server.
                     </EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
@@ -402,7 +401,7 @@ export function ServerPage({
                 />
                 <SliderField
                   label="Rack height"
-                  description="Physical rack space consumed by each server chassis (e.g. 1–2 RU for NVMe nodes, 4 RU for 60–106 bay HDD nodes)."
+                  description="Physical rack space consumed by each server chassis."
                   value={model.server.rackUnits}
                   min={1}
                   max={8}

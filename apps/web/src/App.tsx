@@ -10,6 +10,9 @@ import {
   encodePlan,
   decodePlan,
   type Plan,
+  type Family,
+  flashOnly,
+  splitLegacy,
 } from "@/lib/planning"
 import { compare } from "@/lib/lifecycle"
 import { planCsv } from "@/lib/decision"
@@ -42,7 +45,8 @@ const copyId =
     : urlAtStart.searchParams.get("copy")
 const storage = () => (copyId ? sessionStorage : localStorage)
 const STORAGE_KEY = "snia-tco-model-v20" + (copyId ? ":" + copyId : "")
-const PLAN_KEY = "snia-planner-v1" + (copyId ? ":" + copyId : "")
+const OLD_KEY = "snia-planner-v1" + (copyId ? ":" + copyId : "")
+const PLAN_KEY = OLD_KEY.replace("v1", "v2")
 function planningSection(id: SectionId): id is PlannerSection {
   return id === "compare" || id === "plan" || id === "explore" || id === "audit"
 }
@@ -54,18 +58,44 @@ function download(content: string, type: string, name: string) {
   link.click()
   URL.revokeObjectURL(url)
 }
-function loadPlan() {
+type Workspace = { active: Family; ssd: Plan; hdd: Plan; archive?: Plan }
+function openPlan(work: Workspace, p: Plan): Workspace {
+  if (p.version === 1) {
+    return { ...work, archive: p, active: "ssd", ssd: splitLegacy(p) }
+  }
+  const active = p.family!
+  return { ...work, active, [active]: p }
+}
+function loadWorkspace(): Workspace {
+  const defaults: Workspace = {
+    active: "ssd",
+    ssd: defaultPlan(),
+    hdd: defaultPlan("hdd"),
+  }
   try {
-    if (sharedPlan) return decodePlan(sharedPlan)
+    if (sharedPlan) return openPlan(defaults, decodePlan(sharedPlan))
     const input = storage().getItem(PLAN_KEY)
-    if (input) return parsePlan(JSON.parse(input))
+    if (input) {
+      const raw = JSON.parse(input)
+      const ssd = parsePlan(raw.ssd),
+        hdd = parsePlan(raw.hdd)
+      if (ssd.family !== "ssd" || hdd.family !== "hdd") throw Error()
+      return {
+        ssd,
+        hdd,
+        archive: raw.archive ? parsePlan(raw.archive) : undefined,
+        active: raw.active === "hdd" ? "hdd" : "ssd",
+      }
+    }
+    const old = storage().getItem(OLD_KEY)
+    if (old) return openPlan(defaults, parsePlan(JSON.parse(old)))
   } catch {
     setTimeout(
       () => toast.error("Plan unreadable. Showing reference designs."),
       0
     )
   }
-  return defaultPlan()
+  return defaults
 }
 const SCENARIOS_STORAGE_KEY = "snia-tco-saved-scenarios-v1"
 
@@ -148,8 +178,18 @@ export function App() {
   const [activeSection, setActiveSectionState] =
     React.useState<SectionId>(getSectionFromHash)
   const [model, setModel] = React.useState<TcoModel>(loadInitialModel)
-  const [plan, setPlan] = React.useState<Plan>(loadPlan)
+  const [work, setWork] = React.useState<Workspace>(() => {
+    const initial = loadWorkspace()
+    const family = urlAtStart.searchParams.get("family")
+    if (!sharedPlan && (family === "hdd" || family === "ssd"))
+      initial.active = family
+    return initial
+  })
+  const plan = work[work.active]
+  const setPlan = (value: Plan) =>
+    setWork((prev) => ({ ...prev, [value.family!]: value }))
   const planning = planningSection(activeSection)
+  const hdd = planning && work.active === "hdd"
   const plans = React.useMemo(() => compare(plan), [plan])
   const [customScenarios, setCustomScenarios] =
     React.useState<SavedScenario[]>(loadSavedScenarios)
@@ -159,8 +199,11 @@ export function App() {
 
   const results = React.useMemo(() => calculateTco(model), [model])
   const allScenarios = React.useMemo(
-    () => [...REFERENCE_SCENARIOS, ...customScenarios],
-    [customScenarios]
+    () =>
+      [...REFERENCE_SCENARIOS, ...customScenarios].filter(
+        (s) => flashOnly(s.model) === flashOnly(model)
+      ),
+    [customScenarios, model]
   )
   const comparisonScenario = React.useMemo(
     () =>
@@ -209,11 +252,19 @@ export function App() {
 
   React.useEffect(() => {
     try {
-      storage().setItem(PLAN_KEY, JSON.stringify(plan))
+      storage().setItem(PLAN_KEY, JSON.stringify(work))
+      const url = new URL(location.href)
+      if (
+        url.searchParams.has("family") &&
+        url.searchParams.get("family") !== work.active
+      ) {
+        url.searchParams.set("family", work.active)
+        history.replaceState(null, "", url)
+      }
     } catch {
       toast.error("Cannot save plan. Export JSON to keep your edits.")
     }
-  }, [plan])
+  }, [work])
 
   React.useEffect(() => {
     try {
@@ -351,10 +402,10 @@ export function App() {
         try {
           const parsed = JSON.parse(String(reader.result))
           if (parsed?.version !== undefined) {
-            setPlan(parsePlan(parsed))
+            setWork(openPlan(work, parsePlan(parsed)))
             setActiveSection("compare")
             toast.success("Imported plan", {
-              action: { label: "Undo", onClick: () => setPlan(plan) },
+              action: { label: "Undo", onClick: () => setWork(work) },
             })
             return
           }
@@ -375,7 +426,7 @@ export function App() {
       }
       reader.readAsText(file)
     },
-    [model, plan, setActiveSection]
+    [model, work, setActiveSection]
   )
 
   const exportSummary = React.useCallback(() => {
@@ -556,6 +607,7 @@ export function App() {
       }
     >
       <AppSidebar
+        hdd={hdd}
         activeSection={activeSection}
         onSectionChange={setActiveSection}
         tcoResults={results}
@@ -563,6 +615,7 @@ export function App() {
       />
       <SidebarInset className="min-w-0 overflow-hidden">
         <SiteHeader
+          hdd={hdd}
           activeSection={activeSection}
           scenarios={allScenarios}
           comparisonScenarioId={comparisonScenarioId}
@@ -585,7 +638,7 @@ export function App() {
                   download(
                     planCsv(plan, plans),
                     "text/csv;charset=utf-8",
-                    "storage-plan.csv"
+                    work.active + "-plan.csv"
                   )
               : exportSummary
           }
@@ -595,7 +648,7 @@ export function App() {
                   download(
                     JSON.stringify(plan, null, 2),
                     "application/json",
-                    "storage-plan.json"
+                    work.active + "-plan.json"
                   )
               : handleExportJson
           }
@@ -603,9 +656,9 @@ export function App() {
           onReset={
             planning
               ? () => {
-                  setPlan(defaultPlan())
+                  setPlan(defaultPlan(work.active))
                   toast.success("Plan reset", {
-                    action: { label: "Undo", onClick: () => setPlan(plan) },
+                    action: { label: "Undo", onClick: () => setWork(work) },
                   })
                 }
               : resetModel
@@ -614,6 +667,21 @@ export function App() {
         <main
           className={planning ? "min-w-0 flex-1" : "tco-grid min-w-0 flex-1"}
         >
+          {!planning && !flashOnly(model) && (
+            <div className="bg-accent p-3 text-center text-xs">
+              Legacy fixed configuration · Integrated disks are separate from
+              the JBOD planner.{" "}
+              <button
+                className="underline"
+                onClick={() => {
+                  setWork({ ...work, active: "hdd" })
+                  setActiveSection("plan")
+                }}
+              >
+                Open HDD planner
+              </button>
+            </div>
+          )}
           {copyId && (
             <div className="bg-accent p-2 text-center text-xs print:hidden">
               Shared copy · Edits stay in this tab. Export JSON to keep them.{" "}
@@ -625,13 +693,26 @@ export function App() {
           <div className="mx-auto w-full max-w-[96rem] p-4 sm:p-6 lg:p-8">
             {planning ? (
               <Planner
+                key={work.active}
+                other={work[work.active === "ssd" ? "hdd" : "ssd"]}
+                switchFamily={(active) => setWork({ ...work, active })}
+                archive={
+                  work.archive
+                    ? () =>
+                        download(
+                          JSON.stringify(work.archive, null, 2),
+                          "application/json",
+                          "legacy-plan.json"
+                        )
+                    : undefined
+                }
                 section={activeSection}
                 navigate={setActiveSection}
                 plan={plan}
                 onPlan={setPlan}
                 results={plans}
                 editor={model}
-                saved={customScenarios}
+                saved={customScenarios.filter((v) => flashOnly(v.model))}
                 edit={(design) => {
                   handleLoadScenario({
                     id: design.id,

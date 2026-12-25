@@ -1,7 +1,6 @@
 import { useState } from "react"
 import {
   ChevronDownIcon,
-  DiscIcon,
   HardDriveIcon,
   PlusIcon,
   Trash2Icon,
@@ -23,7 +22,6 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@workspace/ui/components/dropdown-menu"
 import {
@@ -137,41 +135,8 @@ export function DrivePage({
     })
   }
 
-  const switchDriveMedium = (medium: DriveMedium) => {
-    if (!selectedDrive || selectedDrive.medium === medium) return
-    const perf = DEFAULT_DRIVE_PERFORMANCE[medium]
-
-    if (medium === "HDD") {
-      updateDrive({
-        medium: "HDD",
-        interface: "SATA 6G",
-        capacityTB: 24,
-        costPerTB: 18,
-        activeWatts: 9.5,
-        idleWatts: 5.5,
-        afrPercent: 0.95,
-        readMBps: perf.readMBps,
-        writeMBps: perf.writeMBps,
-        randomIops: perf.randomIops,
-      })
-    } else {
-      updateDrive({
-        medium: "NVMe SSD",
-        interface: "PCIe Gen5",
-        capacityTB: 15.36,
-        costPerTB: 350,
-        activeWatts: 15,
-        idleWatts: 3,
-        afrPercent: 0.44,
-        readMBps: perf.readMBps,
-        writeMBps: perf.writeMBps,
-        randomIops: perf.randomIops,
-      })
-    }
-  }
-
   const addDriveFromPreset = (preset: DrivePreset) => {
-    const id = `${preset.presetKey}-${Date.now()}`
+    const id = `${preset.presetKey}-${crypto.randomUUID()}`
     const duplicateCount = model.drives.filter((drive) =>
       drive.name.startsWith(preset.name)
     ).length
@@ -203,7 +168,7 @@ export function DrivePage({
             driveAllocations: [
               {
                 driveId: id,
-                count: preset.medium === "HDD" ? 60 : 24,
+                count: 24,
                 role: "capacity",
               },
             ],
@@ -258,13 +223,6 @@ export function DrivePage({
         section="drive"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              onClick={() => addDriveFromPreset(DRIVE_PRESETS[3]!)}
-            >
-              <DiscIcon data-icon="inline-start" />
-              Add 24 TB HDD
-            </Button>
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button />}>
                 <PlusIcon data-icon="inline-start" />
@@ -292,29 +250,6 @@ export function DrivePage({
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>
-                    Enterprise Hard Drives (HDD)
-                  </DropdownMenuLabel>
-                  {DRIVE_PRESETS.filter(
-                    (preset) => preset.medium === "HDD"
-                  ).map((preset) => (
-                    <DropdownMenuItem
-                      key={preset.presetKey}
-                      onClick={() => addDriveFromPreset(preset)}
-                    >
-                      <DiscIcon />
-                      <span className="flex min-w-0 flex-col gap-0.5">
-                        <span className="font-medium">{preset.name}</span>
-                        <span className="text-[0.625rem] text-muted-foreground">
-                          {preset.summary} · {formatCurrency(preset.costPerTB)}
-                          /TB
-                        </span>
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -326,8 +261,8 @@ export function DrivePage({
             <CardHeader>
               <CardTitle>Drive library</CardTitle>
               <CardDescription>
-                Create NVMe SSD and Hard Drive (HDD) profiles here, then combine
-                any mix of them in Server Config.
+                Create NVMe SSD profiles here, then combine any mix of them in
+                Server Config.
               </CardDescription>
               <CardAction>
                 <Badge variant="secondary">
@@ -433,8 +368,7 @@ export function DrivePage({
                     </EmptyMedia>
                     <EmptyTitle>No drive profiles yet</EmptyTitle>
                     <EmptyDescription>
-                      Add an NVMe SSD or Nearline HDD profile to begin a
-                      reusable media library.
+                      Add an NVMe SSD profile to begin a reusable media library.
                     </EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
@@ -444,13 +378,6 @@ export function DrivePage({
                       >
                         <PlusIcon data-icon="inline-start" />
                         Add 15.36 TB NVMe
-                      </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => addDriveFromPreset(DRIVE_PRESETS[3]!)}
-                      >
-                        <DiscIcon data-icon="inline-start" />
-                        Add 24 TB Nearline HDD
                       </Button>
                     </div>
                   </EmptyContent>
@@ -464,8 +391,8 @@ export function DrivePage({
               <CardHeader>
                 <CardTitle>{selectedDrive.name}</CardTitle>
                 <CardDescription>
-                  Configure media type (NVMe SSD or Hard Drive), interface,
-                  capacity, power, reliability, and performance envelope.
+                  Configure drive interface, capacity, power, reliability, and
+                  performance envelope.
                 </CardDescription>
                 <CardAction>
                   <div className="flex items-center gap-2">
@@ -495,7 +422,7 @@ export function DrivePage({
                         onChange={(event) =>
                           updateDrive({ name: event.target.value })
                         }
-                        placeholder="e.g. 24 TB Nearline HDD"
+                        placeholder="e.g. 61.44 TB QLC"
                       />
                       <FieldDescription>
                         Label shown across server mix and cost ledgers.
@@ -504,33 +431,9 @@ export function DrivePage({
 
                     <Field>
                       <FieldLabel>Storage medium</FieldLabel>
-                      <ToggleGroup
-                        value={[selectedDrive.medium]}
-                        onValueChange={(values) => {
-                          const nextMedium = values[0] as
-                            | DriveMedium
-                            | undefined
-                          if (nextMedium) {
-                            switchDriveMedium(nextMedium)
-                          }
-                        }}
-                        variant="outline"
-                        size="lg"
-                        className="grid w-full grid-cols-2"
-                        aria-label="Storage medium"
-                      >
-                        <ToggleGroupItem value="NVMe SSD">
-                          <HardDriveIcon data-icon="inline-start" />
-                          NVMe SSD
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="HDD">
-                          <DiscIcon data-icon="inline-start" />
-                          Hard Drive (HDD)
-                        </ToggleGroupItem>
-                      </ToggleGroup>
+                      <Badge variant="secondary">{selectedDrive.medium}</Badge>
                       <FieldDescription>
-                        Switching medium loads typical capacity, interface,
-                        power, performance, and $/TB defaults.
+                        External disk shelves are configured in the HDD planner.
                       </FieldDescription>
                     </Field>
                   </div>
@@ -622,7 +525,7 @@ export function DrivePage({
                   />
                   <SliderField
                     label="Annual failure rate"
-                    description="Expected percentage of deployed drives that fail each year (~0.4–0.6% for NVMe, ~0.8–1.5% for Nearline HDD)."
+                    description="Expected percentage of deployed drives that fail each year for the selected drive."
                     value={selectedDrive.afrPercent}
                     min={0}
                     max={5}
@@ -641,9 +544,7 @@ export function DrivePage({
                       min={50}
                       max={selectedDrive.medium === "HDD" ? 1000 : 20000}
                       step={selectedDrive.medium === "HDD" ? 10 : 100}
-                      formatValue={(value) =>
-                        `${value.toLocaleString()} MB/s`
-                      }
+                      formatValue={(value) => `${value.toLocaleString()} MB/s`}
                       onChange={(readMBps) => updateDrive({ readMBps })}
                     />
                     <SliderField
@@ -653,9 +554,7 @@ export function DrivePage({
                       min={50}
                       max={selectedDrive.medium === "HDD" ? 1000 : 15000}
                       step={selectedDrive.medium === "HDD" ? 10 : 100}
-                      formatValue={(value) =>
-                        `${value.toLocaleString()} MB/s`
-                      }
+                      formatValue={(value) => `${value.toLocaleString()} MB/s`}
                       onChange={(writeMBps) => updateDrive({ writeMBps })}
                     />
                     <SliderField

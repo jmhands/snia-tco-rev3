@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <code>Planner v1</code> · <code>React 19</code> · <code>TypeScript</code> · <code>Vite</code> · <code>shadcn/ui</code> · <code>Tailwind CSS</code>
+  <code>Planner v2</code> · <code>React 19</code> · <code>TypeScript</code> · <code>Vite</code> · <code>shadcn/ui</code> · <code>Tailwind CSS</code>
 </p>
 
 <p align="center">
@@ -23,9 +23,11 @@
 
 Storage TCO Lab turns drive, server, cluster, protection, software, and operating assumptions into a single auditable total cost of ownership model. It is based on the structure of the SNIA Storage TCO 2.0 model and extends it with modern NVMe, 800G fabric, colocation, licensing, data-reduction, and durability controls.
 
-Start on **Compare designs**. Enter the demand in effective TB, annual growth, term and peak read requirement. Select a design to see its annual purchases. **Plan inputs** covers constraints, contracts, migration, refresh, risk and source notes. **Break-even** tests a pair of designs and stresses the entire field. **Decision report** includes a printable summary and an expandable cost ledger.
+Start on **Compare designs** and select **SSD · NVMe** or **HDD · JBOD**. Each planner keeps its own workload, designs and report. **Compare SSD and HDD** temporarily ranks both sets under one workload and site. Enter the demand in effective TB, annual growth, term and peak read requirement. Select a design to see its annual purchases. **Plan inputs** covers constraints, contracts, migration, refresh, risk and source notes. **Break-even** tests a pair of designs and stresses the entire field. **Decision report** includes a printable summary and an expandable cost ledger.
 
-The planner works with snapshots. Use **Edit a copy** to customize hardware in the design editor. Return to **Plan inputs** to add the editor model or replace a snapshot. The existing **Fixed TCO** screen still calculates the exact configuration in the editor. Reset, Share and Export act on the current workspace. Plan JSON includes every design and assumption. Anyone who receives a share link can read its contents. Shared edits live in the current browser tab, so export JSON to keep them.
+In **Shelves & hosts**, edit the HDD hardware in place, duplicate an OCP configuration or add a custom JBOD. See [HDD architectures and S3 economics](docs/HDD-ARCHITECTURES.md) for the reference layouts, costs, cold drive scheduling and cloud comparison method.
+
+The SSD planner works with snapshots. Use **Edit a copy** to customize hardware in the design editor. Return to **Plan inputs** to add the editor model or replace a snapshot. The existing **Fixed TCO** screen still calculates the exact configuration in the editor. Reset, Share and Export act on the current workspace. Plan JSON includes every design and assumption. Anyone who receives a share link can read its contents. Shared edits live in the current browser tab, so export JSON to keep them.
 
 This model makes the capacity journey explicit:
 
@@ -33,14 +35,14 @@ This model makes the capacity journey explicit:
 Raw TB → Protected TB → Data-reduced TBe → Utilized TBe
 ```
 
-`Utilized TBe` is the effective capacity remaining after data protection, data reduction, and the configured utilization target. Fixed TCO uses this denominator. Planner rankings instead use the total TBe-months of shared demand, so overbuying does not improve rank. See [planner methodology](docs/MODEL.md#planner-v1).
+`Utilized TBe` is the effective capacity remaining after data protection, data reduction, and the configured utilization target. Fixed TCO uses this denominator. Planner rankings instead use the total TBe-months of shared demand, so overbuying does not improve rank. See [planner methodology](docs/MODEL.md#planner-v2).
 
 ## What the model covers
 
 | Area                 | What you can model                                                                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Drive config         | Reusable NVMe SSD and Hard Drive (HDD) library, media presets (TLC, QLC, SATA/SAS Nearline, HAMR, Dual-Actuator), $/TB, power, and AFR               |
-| Server config        | Up to 108 bays per server, mixed NVMe + HDD media, sockets, cores, DRAM, rack units, base power, NIC count, ports, link speed, and chassis cost       |
+| Drive config         | NVMe SSD library and separate HDD shelf profiles, $/TB, power, performance and AFR               |
+| Server config        | Up to 108 bays per server, NVMe capacity and cache tiers, sockets, cores, DRAM, rack units, base power, NIC count, ports, link speed, and chassis cost       |
 | Cluster config       | Server count, rack density, host network overhead, 32/64-port 400G/800G switches, breakouts, Optics/AOC/DAC presets, switch power, and fabric cost    |
 | Software & license   | Upfront raw-TB and per-server licenses plus recurring per-core and per-raw-TB subscriptions                                                           |
 | Workload & reduction | Deployment term, mirror, RAID 5, RAID 6, flexible erasure coding, drive/node failure domains, up to 240h rebuild, fleet durability, and reduction     |
@@ -49,7 +51,7 @@ Raw TB → Protected TB → Data-reduced TBe → Utilized TBe
 
 ## Rev 1 baseline
 
-Reset in the editor restores the five-year reference scenario. Reset in the planner restores the four reference designs and the following baseline demand.
+Reset in the editor restores the five-year reference scenario. Reset in the active planner restores three SSD or five HDD designs and the following baseline demand.
 
 | Assumption      | Default                                                                                   |
 | --------------- | ----------------------------------------------------------------------------------------- |

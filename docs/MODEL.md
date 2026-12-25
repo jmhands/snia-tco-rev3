@@ -377,15 +377,17 @@ Use **Reset model** in the fixed design editor to return to this baseline.
 
 ## Persistence, scenarios, and export
 
-The application stores the active model and user-saved scenarios as validated JSON in browser local storage. In addition to four built-in reference scenarios (TLC NVMe, QLC NVMe, Nearline HDD Archive, and Hybrid NVMe+HDD) and side-by-side scenario comparison, the header supports:
+The application stores the active model and user-saved scenarios as validated JSON in browser local storage. Fixed configurations can still load legacy HDD and hybrid scenarios. The header supports:
 
 - **Shareable URL (`?s=...`)** — encodes the complete scenario state into a URL query parameter
 - **Export / Import scenario JSON** — saves or loads the complete input assumption set as `.json`
 - **Export summary CSV** — exports the cost ledger, media breakdown, and annual cash-flow schedule
 
-## Planner v1
+## Planner v2
 
-The planner starts with the four reference designs and a five-year demand of 4,777.5744 TBe each year. It recalculates installed node counts. It uses each design's server, media, switch floor, workload and operating rates. The shared term, discount and resale settings override corresponding editor values. A nonzero shared utilization or data reduction overrides each design. Shared facility pricing uses the first design's power, PUE, colocation and Internet rates. Compare the actual differences before treating results as a media comparison. The media-only option copies the first design and fills its capacity bays with the source's first allocated capacity profile. Check chassis, interface and power compatibility independently.
+The SSD planner starts with three NVMe designs. The HDD planner starts with five [OCP layouts](HDD-ARCHITECTURES.md) and supports custom expandable shelves. Rankings, settings, links, reports and exports are scoped to one family. **Compare SSD and HDD** is a temporary view that reruns both families with the selected plan's requirements and first design's facility rates. V1 imports keep SSD snapshots in the SSD planner and preserve a downloadable version of the legacy plan. Integrated HDD nodes cannot be automatically mapped to external shelves.
+
+Each planner starts with a five-year demand of 4,777.5744 TBe each year. It recalculates installed node counts. It uses each design's server, media, switch floor, workload and operating rates. The shared term, discount and resale settings override corresponding editor values. A nonzero shared utilization or data reduction overrides each design. Shared facility pricing uses the first design's power, PUE, colocation and Internet rates. Compare the actual differences before treating results as a media comparison. The media-only option copies the first design and fills its capacity bays with the source's first allocated capacity profile. Check chassis, interface and power compatibility independently.
 
 ### Sizing
 
@@ -420,10 +422,10 @@ The stress table reruns all 16 high/low combinations of media price, recurring r
 
 1. On a fresh plan verify the Rev 1 TLC total of $4,260,960.81. QLC should show four nodes, 25% extra capacity and $11.56 per demanded TBe-month versus $9.25 per sized TBe-month.
 2. Set 20% growth. QLC purchases should reach 4, 4, 5, 6 and 7 nodes. Compare staged ($4,535,898) with upfront ($5,137,556). Limit the site to one rack and check the exclusion years.
-3. Reset the plan. Check the HDD to QLC crossover just above 140.4 GB/s and the change to TLC as lowest cost at 600 GB/s across all four presets.
+3. Reset the HDD plan. Verify that DX-88 Cool leads at zero read demand and Grand Canyon T5 leads at 80 GB/s. Check the explicit cross-family view, then confirm that the SSD plan retained its own settings.
 4. Test an imported fixed scenario, media-only copy, an unknown latency measurement, and a refresh with resale. Check report, CSV and JSON. Open a shared copy, edit and reload it, and check that the original local plan remains available.
 5. Check both themes, small screens, keyboard navigation and report printing. Compare the staging commit to the tested build.
 
 ### Implementation
 
-The fixed engine lives in `apps/web/src/lib/tco-calculate.ts`. Planner inputs and versioned snapshots are in `planning.ts`, annual calculations in `lifecycle.ts`, and analysis and reports in `decision.ts`. Regression tests run with `bun test`.
+The fixed engine lives in `apps/web/src/lib/tco-calculate.ts`. Planner inputs and versioned snapshots are in `planning.ts`, annual calculations in `lifecycle.ts`, HDD sizing in `jbod.ts`, and analysis and reports in `decision.ts`. Regression tests run with `bun test`.

@@ -1,3 +1,4 @@
+import { integrated, reference } from "./jbod"
 import { project, lines, lineNames, type Result } from "./lifecycle"
 import {
   dimensions,
@@ -32,7 +33,7 @@ function change(d: Design, axis: Dimension, value: number, first: boolean) {
       model: {
         ...m,
         drives: m.drives.map((v) =>
-          ids.has(v.id) ? { ...v, costPerTB: value } : v
+          d.jbod || ids.has(v.id) ? { ...v, costPerTB: value } : v
         ),
       },
     }
@@ -125,7 +126,9 @@ export function risks(plan: Plan, results: Result[]) {
         unchecked.map((d) => d.name).join(", ")
       : "",
     !plan.settings.latency ? "No latency target specified." : "",
-    !plan.settings.daily ? "Daily write endurance has not been tested." : "",
+    plan.family !== "hdd" && !plan.settings.daily
+      ? "Daily write endurance has not been tested."
+      : "",
     new Set(
       plan.designs.map(
         (d) => plan.settings.reduction || d.model.workload.dataReductionRatio
@@ -179,7 +182,7 @@ export function report(
   study: ReturnType<typeof explore>
 ) {
   const text = [
-    "# SNIA Storage TCO Lab · Plan v1",
+    "# SNIA Storage TCO Lab · " + familyName(plan),
     decisionText(results),
     stressSummary(plan),
     "USD · " +
@@ -197,7 +200,11 @@ export function report(
               formatCurrency(r.net) + " net",
               formatCurrency(r.npv) + " NPV",
               formatCurrency(r.unit, 2) + "/TBe/mo",
-              "nodes " + r.years.map((y) => y.nodes).join(" → "),
+              (r.design.jbod ? "hosts " : "nodes ") +
+                r.years.map((y) => y.nodes).join(" → "),
+              ...(r.design.jbod
+                ? ["chassis " + r.years.map((y) => y.jbod?.shelves).join(" → ")]
+                : []),
             ].join(" · "))
     ),
     "## Review",
@@ -230,9 +237,16 @@ export function report(
   }
   return text.join("\n\n")
 }
+export function familyName(plan: Plan) {
+  return plan.family === "hdd"
+    ? "HDD · JBOD"
+    : plan.family === "ssd"
+      ? "SSD · NVMe"
+      : "Legacy v1"
+}
 export function planCsv(plan: Plan, results: Result[]) {
   const rows: (string | number)[][] = [
-    ["SNIA Storage TCO Lab", "Plan v1", "USD"],
+    ["SNIA Storage TCO Lab", familyName(plan), "USD"],
     [
       "Design",
       "Exclusion",
@@ -263,9 +277,29 @@ export function planCsv(plan: Plan, results: Result[]) {
       "Year",
       "Demand TBe",
       "Sized TBe",
-      "Nodes",
+      plan.family === "hdd" ? "Hosts" : "Nodes",
       "Added",
       "Refreshed",
+      ...(plan.family === "hdd"
+        ? [
+            "Chassis",
+            "External JBODs",
+            "Added shelves",
+            "Refreshed shelves",
+            "Installed disks",
+            "Hot spares",
+            "Spinning data HDDs",
+            "External adapters",
+            "SAS cables",
+            "Rack unit",
+            "Occupied units",
+            "Shelf inventory $",
+            "Attachment inventory $",
+            "Disk inventory $",
+            "Host inventory $",
+            "Network inventory $",
+          ]
+        : []),
       "Switches",
       "Racks",
       "Peak kW",
@@ -288,13 +322,35 @@ export function planCsv(plan: Plan, results: Result[]) {
         y.nodes,
         y.added,
         y.refreshed,
+        ...(y.jbod
+          ? [
+              y.jbod.shelves,
+              y.jbod.external,
+              y.jbod.added,
+              y.jbod.refreshed,
+              y.jbod.disks,
+              y.jbod.hotSpares,
+              y.jbod.spinning,
+              y.jbod.adapters,
+              y.jbod.cables,
+              integrated(r.design.jbod!) ? "OU" : "RU",
+              y.jbod.ru,
+              y.jbod.enclosureCost,
+              y.jbod.attachmentCost,
+              y.jbod.diskCost,
+              y.jbod.hostCost,
+              y.jbod.networkCost,
+            ]
+          : []),
         y.switches,
         y.racks,
         y.kw,
         y.read,
         y.iops,
         y.limit,
-        y.added + y.refreshed ? y.orderMonth : "",
+        y.added + y.refreshed + (y.jbod?.added ?? 0) + (y.jbod?.refreshed ?? 0)
+          ? y.orderMonth
+          : "",
         ...lines.map((k) => y.ledger[k]),
         y.gross,
         y.credit,
@@ -323,7 +379,8 @@ export function planCsv(plan: Plan, results: Result[]) {
       "Date",
       "Confidence",
       "Measured p99 ms",
-      "DWPD",
+      plan.family === "hdd" ? "JBOD JSON" : "DWPD",
+      ...(plan.family === "hdd" ? ["Topology reference"] : []),
       "Measured GB/s/node",
       "Model JSON",
     ],
@@ -333,7 +390,8 @@ export function planCsv(plan: Plan, results: Result[]) {
       d.evidence.date,
       d.evidence.confidence,
       d.p99,
-      d.dwpd,
+      d.jbod ? JSON.stringify(d.jbod) : d.dwpd,
+      ...(d.jbod ? [reference(d.jbod)?.source ?? "Custom"] : []),
       d.measuredRead,
       JSON.stringify(d.model),
     ]),

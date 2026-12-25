@@ -313,7 +313,7 @@ export const SECTION_META: Record<
     label: "Drive config",
     eyebrow: "01 / Media library",
     description:
-      "Define NVMe SSD and hard drive (HDD) profiles, capacities, power, reliability, performance, and acquisition cost.",
+      "Define NVMe SSD profiles, capacities, power, reliability, performance, and acquisition cost.",
   },
   server: {
     label: "Server config",

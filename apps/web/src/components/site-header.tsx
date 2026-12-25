@@ -54,6 +54,7 @@ import {
 } from "@/lib/tco-model"
 
 export function SiteHeader({
+  hdd,
   activeSection,
   scenarios,
   comparisonScenarioId,
@@ -77,6 +78,7 @@ export function SiteHeader({
   onSaveScenario: (customName?: string) => void
   onDeleteScenario: (id: string) => void
   onCompareScenario: (id: string | null) => void
+  hdd: boolean
   planning: boolean
   onShareLink: () => void
   onExport: () => void
@@ -116,7 +118,9 @@ export function SiteHeader({
             <BreadcrumbSeparator className="hidden sm:list-item" />
             <BreadcrumbItem className="min-w-0">
               <BreadcrumbPage className="truncate">
-                {SECTION_META[activeSection].label}
+                {hdd && activeSection === "plan"
+                  ? "Shelves & hosts"
+                  : SECTION_META[activeSection].label}
               </BreadcrumbPage>
             </BreadcrumbItem>
           </BreadcrumbList>
@@ -141,144 +145,148 @@ export function SiteHeader({
             </Badge>
           )}
 
-          <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-            <SheetTrigger
-              aria-label="Scenarios"
-              render={<Button variant="outline" size="sm" />}
-            >
-              <FolderKanbanIcon data-icon="inline-start" />
-              <span className="hidden md:inline">Scenarios</span>
-              <Badge variant="secondary" className="ml-0.5 px-1.5 font-mono">
-                {scenarios.length}
-              </Badge>
-            </SheetTrigger>
-            <SheetContent side="right" className="w-full gap-0 sm:max-w-md">
-              <SheetHeader className="border-b">
-                <SheetTitle>Scenario Manager</SheetTitle>
-                <SheetDescription>
-                  Save or load the fixed editor configuration. Add it to the
-                  planner from Plan inputs.
-                </SheetDescription>
-              </SheetHeader>
-
-              <form
-                onSubmit={submitSaveScenario}
-                className="flex flex-col gap-2 border-b bg-muted/20 p-4"
+          {!hdd && (
+            <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+              <SheetTrigger
+                aria-label="Scenarios"
+                render={<Button variant="outline" size="sm" />}
               >
-                <label
-                  htmlFor="scenario-save-name"
-                  className="text-xs font-medium"
+                <FolderKanbanIcon data-icon="inline-start" />
+                <span className="hidden md:inline">Scenarios</span>
+                <Badge variant="secondary" className="ml-0.5 px-1.5 font-mono">
+                  {scenarios.length}
+                </Badge>
+              </SheetTrigger>
+              <SheetContent side="right" className="w-full gap-0 sm:max-w-md">
+                <SheetHeader className="border-b">
+                  <SheetTitle>Scenario Manager</SheetTitle>
+                  <SheetDescription>
+                    Save or load the fixed editor configuration. Add it to the
+                    planner from Plan inputs.
+                  </SheetDescription>
+                </SheetHeader>
+
+                <form
+                  onSubmit={submitSaveScenario}
+                  className="flex flex-col gap-2 border-b bg-muted/20 p-4"
                 >
-                  Save active configuration
-                </label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="scenario-save-name"
-                    value={scenarioDraftName}
-                    onChange={(event) =>
-                      setScenarioDraftName(event.target.value)
-                    }
-                    placeholder={defaultScenarioName}
-                    className="h-8 text-xs"
-                  />
-                  <Button type="submit" size="sm">
-                    <BookmarkPlusIcon data-icon="inline-start" />
-                    Save
-                  </Button>
-                </div>
-              </form>
-
-              <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-4">
-                {scenarios.map((scenario) => {
-                  const isComparing = scenario.id === comparisonScenarioId
-
-                  return (
-                    <div
-                      key={scenario.id}
-                      className="flex flex-col gap-2 rounded-lg border bg-card p-3"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold">
-                            <span className="truncate">{scenario.name}</span>
-                            {scenario.isPreset ? (
-                              <Badge
-                                variant="outline"
-                                className="shrink-0 text-[0.55rem]"
-                              >
-                                Preset
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <p className="mt-0.5 text-[0.625rem] leading-relaxed text-muted-foreground">
-                            {scenario.description}
-                          </p>
-                        </div>
-                        {!scenario.isPreset ? (
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            title={`Delete ${scenario.name}`}
-                            aria-label={`Delete ${scenario.name}`}
-                            onClick={() => onDeleteScenario(scenario.id)}
-                          >
-                            <Trash2Icon data-icon="inline-start" />
-                          </Button>
-                        ) : null}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            onLoadScenario(scenario)
-                            setSheetOpen(false)
-                          }}
-                        >
-                          Load scenario
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={isComparing ? "secondary" : "ghost"}
-                          onClick={() => {
-                            onCompareScenario(isComparing ? null : scenario.id)
-                            setSheetOpen(false)
-                          }}
-                        >
-                          {isComparing ? (
-                            <>
-                              <CheckIcon data-icon="inline-start" />
-                              Comparing
-                            </>
-                          ) : (
-                            <>
-                              <GitCompareArrowsIcon data-icon="inline-start" />
-                              Compare
-                            </>
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-
-              {comparisonScenarioId ? (
-                <div className="border-t p-4">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full"
-                    onClick={() => onCompareScenario(null)}
+                  <label
+                    htmlFor="scenario-save-name"
+                    className="text-xs font-medium"
                   >
-                    <GitCompareArrowsIcon data-icon="inline-start" />
-                    Clear active comparison baseline
-                  </Button>
+                    Save active configuration
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="scenario-save-name"
+                      value={scenarioDraftName}
+                      onChange={(event) =>
+                        setScenarioDraftName(event.target.value)
+                      }
+                      placeholder={defaultScenarioName}
+                      className="h-8 text-xs"
+                    />
+                    <Button type="submit" size="sm">
+                      <BookmarkPlusIcon data-icon="inline-start" />
+                      Save
+                    </Button>
+                  </div>
+                </form>
+
+                <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-4">
+                  {scenarios.map((scenario) => {
+                    const isComparing = scenario.id === comparisonScenarioId
+
+                    return (
+                      <div
+                        key={scenario.id}
+                        className="flex flex-col gap-2 rounded-lg border bg-card p-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold">
+                              <span className="truncate">{scenario.name}</span>
+                              {scenario.isPreset ? (
+                                <Badge
+                                  variant="outline"
+                                  className="shrink-0 text-[0.55rem]"
+                                >
+                                  Preset
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <p className="mt-0.5 text-[0.625rem] leading-relaxed text-muted-foreground">
+                              {scenario.description}
+                            </p>
+                          </div>
+                          {!scenario.isPreset ? (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              title={`Delete ${scenario.name}`}
+                              aria-label={`Delete ${scenario.name}`}
+                              onClick={() => onDeleteScenario(scenario.id)}
+                            >
+                              <Trash2Icon data-icon="inline-start" />
+                            </Button>
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              onLoadScenario(scenario)
+                              setSheetOpen(false)
+                            }}
+                          >
+                            Load scenario
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={isComparing ? "secondary" : "ghost"}
+                            onClick={() => {
+                              onCompareScenario(
+                                isComparing ? null : scenario.id
+                              )
+                              setSheetOpen(false)
+                            }}
+                          >
+                            {isComparing ? (
+                              <>
+                                <CheckIcon data-icon="inline-start" />
+                                Comparing
+                              </>
+                            ) : (
+                              <>
+                                <GitCompareArrowsIcon data-icon="inline-start" />
+                                Compare
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
-              ) : null}
-            </SheetContent>
-          </Sheet>
+
+                {comparisonScenarioId ? (
+                  <div className="border-t p-4">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      onClick={() => onCompareScenario(null)}
+                    >
+                      <GitCompareArrowsIcon data-icon="inline-start" />
+                      Clear active comparison baseline
+                    </Button>
+                  </div>
+                ) : null}
+              </SheetContent>
+            </Sheet>
+          )}
 
           <Button
             variant="ghost"

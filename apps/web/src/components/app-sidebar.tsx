@@ -104,6 +104,7 @@ function NavigationGroup({
 }
 
 export function AppSidebar({
+  hdd,
   activeSection,
   onSectionChange,
   tcoResults,
@@ -111,6 +112,7 @@ export function AppSidebar({
 }: Omit<React.ComponentProps<typeof Sidebar>, "results"> & {
   activeSection: SectionId
   onSectionChange: (section: SectionId) => void
+  hdd: boolean
   tcoResults: TcoResults
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
@@ -164,10 +166,14 @@ export function AppSidebar({
 
       <SidebarContent>
         <NavigationGroup
-          label="Storage planner"
+          label={hdd ? "HDD · JBOD planner" : "SSD · NVMe planner"}
           items={[
             { id: "compare", label: "Compare designs", icon: GitCompareArrows },
-            { id: "plan", label: "Plan inputs", icon: SlidersHorizontal },
+            {
+              id: "plan",
+              label: hdd ? "Shelves & hosts" : "Plan inputs",
+              icon: SlidersHorizontal,
+            },
             { id: "explore", label: "Break-even", icon: ChartSpline },
             { id: "audit", label: "Decision report", icon: FileChartColumn },
           ]}
@@ -175,47 +181,54 @@ export function AppSidebar({
           summaryValue={tcoResults.tcoPerEffectiveTBMonth}
           onSectionChange={changeSection}
         />
-        <NavigationGroup
-          label="Design editor"
-          items={buildItems}
-          activeSection={activeSection}
-          summaryValue={tcoResults.tcoPerEffectiveTBMonth}
-          onSectionChange={changeSection}
-        />
-        <NavigationGroup
-          label="Economics"
-          items={economicsItems}
-          activeSection={activeSection}
-          summaryValue={tcoResults.tcoPerEffectiveTBMonth}
-          onSectionChange={changeSection}
-        />
+        {!hdd && (
+          <>
+            {" "}
+            <NavigationGroup
+              label="Design editor"
+              items={buildItems}
+              activeSection={activeSection}
+              summaryValue={tcoResults.tcoPerEffectiveTBMonth}
+              onSectionChange={changeSection}
+            />
+            <NavigationGroup
+              label="Economics"
+              items={economicsItems}
+              activeSection={activeSection}
+              summaryValue={tcoResults.tcoPerEffectiveTBMonth}
+              onSectionChange={changeSection}
+            />
+          </>
+        )}
       </SidebarContent>
 
-      <SidebarFooter className="p-2">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              size="lg"
-              variant="outline"
-              tooltip={`${formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} utilized effective capacity`}
-              onClick={() => changeSection("summary")}
-            >
-              <BoxesIcon />
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="flex items-center gap-2 font-medium">
-                  Editor model
-                  <Badge variant="secondary">Synced</Badge>
+      {!hdd && (
+        <SidebarFooter className="p-2">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                size="lg"
+                variant="outline"
+                tooltip={`${formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} utilized effective capacity`}
+                onClick={() => changeSection("summary")}
+              >
+                <BoxesIcon />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="flex items-center gap-2 font-medium">
+                    Editor model
+                    <Badge variant="secondary">Synced</Badge>
+                  </span>
+                  <span className="truncate font-mono text-[0.625rem] text-sidebar-foreground/60">
+                    {formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} ·{" "}
+                    {tcoResults.rackCount} rack
+                    {tcoResults.rackCount === 1 ? "" : "s"}
+                  </span>
                 </span>
-                <span className="truncate font-mono text-[0.625rem] text-sidebar-foreground/60">
-                  {formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} ·{" "}
-                  {tcoResults.rackCount} rack
-                  {tcoResults.rackCount === 1 ? "" : "s"}
-                </span>
-              </span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarFooter>
+      )}
     </Sidebar>
   )
 }

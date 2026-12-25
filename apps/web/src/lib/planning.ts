@@ -1,4 +1,17 @@
-import { REFERENCE_SCENARIOS, sanitizeModel, type TcoModel } from "./tco-model"
+import {
+  shelfInputs,
+  layouts,
+  referenceKeys,
+  integrated,
+  type Reference,
+  type Shelf,
+} from "./jbod"
+import {
+  DRIVE_PRESETS,
+  REFERENCE_SCENARIOS,
+  sanitizeModel,
+  type TcoModel,
+} from "./tco-model"
 
 // label, initial value, minimum, maximum, integer
 type Spec = [string, number, number?, number?, boolean?]
@@ -101,7 +114,9 @@ export type Flag = keyof typeof flags
 export type Settings = Record<Key, number> &
   Record<Flag, boolean> & { curve: number[] }
 export type Evidence = { source: string; date: string; confidence: string }
+export type Family = "ssd" | "hdd"
 export type Design = {
+  jbod?: Shelf
   id: string
   name: string
   model: TcoModel
@@ -127,7 +142,8 @@ export type Study = {
   high: number
 }
 export type Plan = {
-  version: 1
+  version: 1 | 2
+  family?: Family
   settings: Settings
   designs: Design[]
   notes: Partial<Record<Key, Evidence>>
@@ -165,7 +181,7 @@ export function makeDesign(id: string, name: string, model: TcoModel): Design {
     evidence: evidence(),
   }
 }
-export function defaultPlan(): Plan {
+export function legacyPlan(): Plan {
   const designs = REFERENCE_SCENARIOS.map((s, i) =>
     makeDesign(
       s.id,
@@ -190,17 +206,126 @@ export function defaultPlan(): Plan {
     },
   }
 }
+export function flashOnly(m: TcoModel) {
+  return m.drives.every((v) => v.medium === "NVMe SSD")
+}
+export function jbodDesign(bays: number, driveIndex: number) {
+  const m = structuredClone(REFERENCE_SCENARIOS[2].model)
+  const v = DRIVE_PRESETS[driveIndex]
+  const id = "jbod-" + bays + "-" + v.presetKey
+  m.drives = [{ ...v, id: v.presetKey }]
+  m.server = {
+    ...m.server,
+    name: "Storage host",
+    driveAllocations: [],
+    unitCost: 18000,
+    basePowerWatts: 350,
+    rackUnits: 2,
+  }
+  m.cluster.serverCount = 1
+  m.software.monthlyPerRawTB = 0
+  m.opex.internetBandwidthGbps = 0
+  m.workload.dataReductionRatio = 1
+  return {
+    ...makeDesign(id, bays + "-bay JBOD", m),
+    jbod: shelfInputs({
+      bays,
+      filled: bays,
+      shelfPrice: bays === 60 ? 10000 : 14000,
+      shelfW: bays === 60 ? 200 : 300,
+    }),
+  }
+}
+export function referenceDesign(layout: Reference) {
+  const ref = layouts[layout]
+  const d = jbodDesign(ref.bays, 3)
+  d.id = layout
+  d.name = ref.name
+  d.jbod = shelfInputs({
+    ...d.jbod,
+    layout,
+    spare: 0,
+    shelfPrice: ref.bays * 160,
+    shelfW: ref.bays * 3,
+    hbaRate: layout === "meta7" ? 6 : 10,
+  })
+  const meta = integrated(d.jbod)
+  d.model.server.name = meta
+    ? "Meta · Open Rack v2"
+    : "Microsoft · Project Olympus"
+  d.model.server.rackUnits = 1
+  if (meta) {
+    Object.assign(d.model.server, {
+      cpuModel: "Cooper Lake",
+      sockets: 1,
+      coresPerSocket: 26,
+      dramGB: layout === "meta5" ? 64 : 128,
+    })
+    d.model.cluster.rackCapacityRU = layout === "meta5" ? 35 : 38
+    d.model.cluster.switchRackUnits = 1
+  }
+  return d
+}
+export function defaultPlan(family: Family = "ssd"): Plan {
+  const p = legacyPlan()
+  const ssd = family === "ssd"
+  const designs = ssd
+    ? p.designs.slice(0, 2)
+    : referenceKeys.map(referenceDesign)
+  if (ssd) {
+    const v = DRIVE_PRESETS[2]
+    const m = structuredClone(designs[1].model)
+    m.drives = [{ ...v, id: v.presetKey }]
+    m.server.driveAllocations = [
+      { driveId: v.presetKey, count: 24, role: "capacity" },
+    ]
+    designs.push(makeDesign(v.presetKey, "122 TB QLC", m))
+  }
+  return {
+    ...p,
+    version: 2,
+    family,
+    designs,
+    study: {
+      first: designs[1].id,
+      second: designs[0].id,
+      dimension: ssd ? "media" : "read",
+      low: 0,
+      high: ssd ? 500 : 100,
+    },
+  }
+}
+export function splitLegacy(p: Plan): Plan {
+  const designs = p.designs.filter((d) => flashOnly(d.model))
+  const base = defaultPlan()
+  if (!designs.length) return base
+  return {
+    ...p,
+    version: 2,
+    family: "ssd",
+    designs,
+    study:
+      designs.some((d) => d.id === p.study.first) &&
+      designs.some((d) => d.id === p.study.second)
+        ? p.study
+        : base.study,
+  }
+}
 export function parsePlan(input: unknown): Plan {
   const raw = input as Plan
   if (
-    raw?.version !== 1 ||
+    (raw?.version !== 1 &&
+      !(
+        raw?.version === 2 &&
+        (raw.family === "ssd" || raw.family === "hdd")
+      )) ||
     !raw.settings ||
     !Array.isArray(raw.designs) ||
     !raw.designs.length ||
     raw.designs.length > 12
   )
     throw Error("Invalid plan")
-  const plan = defaultPlan()
+  const plan = raw.version === 1 ? legacyPlan() : defaultPlan(raw.family)
   for (const key of keys) {
     plan.settings[key] = bound(key, raw.settings[key])
     if (raw.notes?.[key]) plan.notes[key] = evidence(raw.notes[key])
@@ -226,10 +351,22 @@ export function parsePlan(input: unknown): Plan {
     )
       throw Error("Invalid design")
     ids.add(id)
+    const model = sanitizeModel(d.model)
+    if (plan.family === "ssd" && (!flashOnly(model) || d.jbod))
+      throw Error("Expected SSD configuration")
+    if (
+      plan.family === "hdd" &&
+      (!d.jbod ||
+        model.server.driveAllocations.length ||
+        model.drives.length !== 1 ||
+        model.drives[0].medium !== "HDD")
+    )
+      throw Error("Expected HDD shelf")
     return {
+      ...(plan.family === "hdd" ? { jbod: shelfInputs(d.jbod) } : {}),
       id,
       name: clean(d.name) || "Custom design",
-      model: sanitizeModel(d.model),
+      model,
       p99: numberValue(d.p99),
       dwpd: numberValue(d.dwpd),
       measuredRead: numberValue(d.measuredRead),

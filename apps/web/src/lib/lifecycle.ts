@@ -3,6 +3,7 @@ import {
   DEFAULT_DRIVE_PERFORMANCE,
   type TcoModel,
 } from "./tco-model"
+import { sizeJbod, jbodProblem, type JbodInventory } from "./jbod"
 import { demandCurve, type Design, type Plan, type Settings } from "./planning"
 
 export const lineNames = {
@@ -27,6 +28,7 @@ export type Line = keyof typeof lineNames
 export const lines = Object.keys(lineNames) as Line[]
 type Ledger = Record<Line, number>
 export type Year = {
+  jbod?: JbodInventory & { added: number; refreshed: number }
   year: number
   demand: number
   capacity: number
@@ -138,42 +140,15 @@ export function resolvedModel(d: Design, s: Settings, site: TcoModel) {
     },
   }
 }
-export function project(
+function sizeServers(
+  m: TcoModel,
   d: Design,
   s: Settings,
-  site: TcoModel = d.model
-): Result {
-  const m = resolvedModel(d, s, site)
-  const annual = demandCurve(s)
-  const years: Year[] = []
-  const total = moneyLines()
-  const exposure = s.incidents * s.downtime * s.impact * s.years
-  const failed = (reason: string): Result => ({
-    design: d,
-    years: [],
-    total: moneyLines(),
-    gross: 0,
-    net: 0,
-    npv: 0,
-    unit: 0,
-    sizedUnit: 0,
-    parts: [0, 0, 0],
-    reason,
-    exposure,
-  })
-  if (
-    m.cluster.switchCount > 4096 ||
-    m.server.nicCount * m.server.portsPerNic > 4096
-  )
-    return failed("Unsupported fabric size")
+  target: number,
+  nodes: number
+) {
   const base = calculateTco(m)
-  if (!base.effectiveCapacityTB || !base.capacityDriveCount)
-    return failed("No usable capacity drives")
-  if (s.parity > base.protectionParityShards)
-    return failed("Insufficient parity shards")
-  if (s.latency && !d.p99) return failed("Measured p99 latency required")
-  if (s.latency && d.p99 > s.latency)
-    return failed("p99 latency exceeds target")
+  const failed = (reason: string) => ({ reason })
   const pool = base.driveBreakdown.filter((v) => v.role === "capacity")
   const rate = (key: "readMBps" | "writeMBps" | "randomIops") =>
     sum(
@@ -217,8 +192,92 @@ export function project(
         )
       : 0,
   }
-  const lots: { start: number; count: number; price: number; media: number }[] =
-    []
+  const requirements = {
+    Capacity: ceil(target / capacity),
+    ...limits,
+  }
+  const [limit, needed] = Object.entries(requirements).sort(
+    (a, b) => b[1] - a[1]
+  )[0]
+  const count = Math.max(nodes, ceil(needed / s.batch) * s.batch)
+  if (count > 512) return failed(`${limit} needs ${count} nodes (limit 512)`)
+  const switches = Math.max(
+    m.cluster.switchCount,
+    ceil(
+      (count * base.hostPortsPerServer) /
+        (base.switchPortsPerSwitch * base.switchBreakoutFactor)
+    )
+  )
+  if (switches > 4096) return failed("Fabric exceeds 4096 switches")
+  const config = {
+    ...m,
+    cluster: { ...m.cluster, serverCount: count, switchCount: switches },
+  }
+  const r = calculateTco(config)
+  if (r.usedSwitchPorts > r.availableSwitchPorts)
+    return failed("Switch port shortfall")
+  const racks = pack(config, r.peakItPowerWatts, r.rackCount)
+  if (!racks) return failed("A node or switch exceeds one rack")
+  return {
+    count,
+    switches,
+    racks,
+    r,
+    inv: undefined,
+    capacity: capacity * count,
+    read: read * count,
+    iops: iops * count,
+    limit: count > needed ? "Batch / prior order" : limit,
+  }
+}
+export function project(
+  d: Design,
+  s: Settings,
+  site: TcoModel = d.model
+): Result {
+  const m = resolvedModel(d, s, site)
+  const annual = demandCurve(s)
+  const years: Year[] = []
+  const total = moneyLines()
+  const exposure = s.incidents * s.downtime * s.impact * s.years
+  const failed = (reason: string): Result => ({
+    design: d,
+    years: [],
+    total: moneyLines(),
+    gross: 0,
+    net: 0,
+    npv: 0,
+    unit: 0,
+    sizedUnit: 0,
+    parts: [0, 0, 0],
+    reason,
+    exposure,
+  })
+  if (
+    m.cluster.switchCount > 4096 ||
+    m.server.nicCount * m.server.portsPerNic > 4096
+  )
+    return failed("Unsupported fabric size")
+  const base = calculateTco(m)
+  if (!d.jbod && (!base.effectiveCapacityTB || !base.capacityDriveCount))
+    return failed("No usable capacity drives")
+  if (s.parity > base.protectionParityShards)
+    return failed("Insufficient parity shards")
+  if (s.latency && !d.p99) return failed("Measured p99 latency required")
+  if (s.latency && d.p99 > s.latency)
+    return failed("p99 latency exceeds target")
+  if (d.jbod) {
+    const error = jbodProblem(m, d.jbod)
+    if (error) return failed(error)
+  }
+  let shelves = 0
+  const lots: {
+    shelves: number
+    start: number
+    count: number
+    price: number
+    media: number
+  }[] = []
   let nodes = 0,
     hardware = 0,
     media = 0,
@@ -228,33 +287,16 @@ export function project(
   const peak = Math.max(...annual)
   for (let i = 0; i < s.years; i++) {
     const demand = annual[i]
-    const requirements = {
-      Capacity: ceil((s.upfront ? peak : demand) / capacity),
-      ...limits,
-    }
-    const [limit, needed] = Object.entries(requirements).sort(
-      (a, b) => b[1] - a[1]
-    )[0]
-    const count = Math.max(nodes, ceil(needed / s.batch) * s.batch)
-    if (count > 512)
-      return failed(`Year ${i + 1} · ${limit} needs ${count} nodes (limit 512)`)
-    const switches = Math.max(
-      m.cluster.switchCount,
-      ceil(
-        (count * base.hostPortsPerServer) /
-          (base.switchPortsPerSwitch * base.switchBreakoutFactor)
-      )
-    )
-    if (switches > 4096) return failed("Fabric exceeds 4096 switches")
-    const config = {
-      ...m,
-      cluster: { ...m.cluster, serverCount: count, switchCount: switches },
-    }
-    const r = calculateTco(config)
-    if (r.usedSwitchPorts > r.availableSwitchPorts)
-      return failed("Switch port shortfall")
-    const racks = pack(config, r.peakItPowerWatts, r.rackCount)
-    if (!racks) return failed("A node or switch exceeds one rack")
+    const target = s.upfront ? peak : demand
+    const fleet = d.jbod
+      ? sizeJbod(m, d.jbod, d, s, target, nodes, shelves)
+      : sizeServers(m, d, s, target, nodes)
+    if ("reason" in fleet)
+      return failed("Year " + (i + 1) + " · " + fleet.reason)
+    const { count, switches, racks, r, inv, capacity, read, iops, limit } =
+      fleet
+    const newShelves = (inv?.shelves ?? 0) - shelves
+    let refreshedShelves = 0
     if (s.rackLimit && racks > s.rackLimit)
       return failed(
         `Year ${i + 1} · needs ${racks} racks (limit ${s.rackLimit})`
@@ -273,15 +315,22 @@ export function project(
         credit +=
           (lot.price * (1 + s.trend / 100) ** lot.start * s.residual) / 100
         refreshed += lot.count
+        refreshedShelves += lot.shelves
         lot.start = i
         ledger.equipment += lot.price * factor
         ledger.spares += (lot.media * factor * s.spares) / 100
       }
     }
-    if (added) {
+    if (added || newShelves) {
       const price = r.hardwareCapex - hardware
       const driveCost = r.driveCapex - media
-      lots.push({ start: i, count: added, price, media: driveCost })
+      lots.push({
+        shelves: newShelves,
+        start: i,
+        count: added,
+        price,
+        media: driveCost,
+      })
       ledger.equipment += price * factor
       ledger.spares += (driveCost * factor * s.spares) / 100
     }
@@ -289,8 +338,11 @@ export function project(
     const basis = sum(lots.map((l) => l.price * (1 + s.trend / 100) ** l.start))
     const exitCredit = last ? (basis * s.residual) / 100 : 0
     ledger.tax = ((ledger.equipment + ledger.spares) * s.tax) / 100
-    ledger.shipping = added + refreshed ? s.freight : 0
-    ledger.install = (added + refreshed) * s.install
+    ledger.shipping =
+      added + refreshed + newShelves + refreshedShelves ? s.freight : 0
+    ledger.install =
+      (added + refreshed) * s.install +
+      (newShelves + refreshedShelves) * (d.jbod?.install ?? 0)
     ledger.migration = i ? 0 : s.migration * s.labor + s.transfer * demand
     ledger.overlap =
       Math.min(12, Math.max(0, s.dual - 12 * i)) * s.overlap +
@@ -325,8 +377,12 @@ export function project(
     ledger.staff =
       (m.opex.annualAdminCost + s.oncall * 12 * s.labor) *
       (1 + s.staffing / 100) ** i
-    const retireCost = s.disposal + s.wipe * r.drivesPerServer
-    ledger.retire = (refreshed + (last ? count : 0)) * retireCost
+    const retireCost =
+      s.disposal + s.wipe * ("drivesPerServer" in r ? r.drivesPerServer : 0)
+    const shelfRetire = d.jbod ? d.jbod.disposal + s.wipe * d.jbod.filled : 0
+    ledger.retire =
+      (refreshed + (last ? count : 0)) * retireCost +
+      (refreshedShelves + (last ? (inv?.shelves ?? 0) : 0)) * shelfRetire
     ledger.outage = s.risk ? exposure / s.years : 0
     for (const key of lines) total[key] += ledger[key]
     const gross = sum(Object.values(ledger))
@@ -338,20 +394,16 @@ export function project(
       ledger.install +
       ledger.migration +
       startLicense +
-      refreshed * (retireCost + s.refresh)
+      refreshed * (retireCost + s.refresh) +
+      refreshedShelves * shelfRetire
     const discount = 1 + s.discount / 100
     const discounted =
       (initial - credit) / discount ** i +
       (gross - initial - exitCredit) / discount ** (i + 1)
     if (
-      ![
-        discounted,
-        gross,
-        count * capacity,
-        read,
-        iops,
-        r.provisionedPowerKw,
-      ].every(Number.isFinite)
+      ![discounted, gross, capacity, read, iops, r.provisionedPowerKw].every(
+        Number.isFinite
+      )
     )
       return failed("Inputs exceed supported range")
     creditTotal += credit + exitCredit
@@ -359,22 +411,26 @@ export function project(
     years.push({
       year: i + 1,
       demand,
-      capacity: count * capacity,
+      capacity,
+      ...(inv
+        ? { jbod: { ...inv, added: newShelves, refreshed: refreshedShelves } }
+        : {}),
       nodes: count,
       added,
       refreshed,
       switches,
       racks,
       kw: r.provisionedPowerKw,
-      read: read * count,
-      iops: iops * count,
-      limit: count > needed ? "Batch / prior order" : limit,
+      read,
+      iops,
+      limit,
       orderMonth: i * 12 - s.lead,
       ledger,
       gross,
       credit: credit + exitCredit,
       pv: discounted,
     })
+    shelves = inv?.shelves ?? 0
     nodes = count
     hardware = r.hardwareCapex
     media = r.driveCapex
@@ -412,4 +468,15 @@ export function compare(plan: Plan) {
     .sort(
       (a, b) => Number(!!a.reason) - Number(!!b.reason) || a.gross - b.gross
     )
+}
+
+// Temporary view only. Never serialize mixed designs as a family snapshot.
+export function compareFamilies(source: Plan, other: Plan) {
+  if (!source.family || !other.family || source.family === other.family)
+    throw Error("Select one plan from each family")
+  return compare({
+    ...source,
+    settings: { ...source.settings, site: true },
+    designs: [...source.designs, ...other.designs],
+  })
 }

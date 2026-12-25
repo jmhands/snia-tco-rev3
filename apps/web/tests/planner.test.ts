@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { compare, project, lines } from "../src/lib/lifecycle"
 import {
-  defaultPlan,
+  legacyPlan,
   parsePlan,
   encodePlan,
   decodePlan,
@@ -19,9 +19,9 @@ import {
   normalizeModelToTargetTBe,
 } from "../src/lib/tco-model"
 
-describe("Storage planner", () => {
+describe("Legacy v1 planner regression", () => {
   it("keeps current Rev 1 costs and separates demand from paid capacity", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const [tlc, qlc] = p.designs.map((d) => project(d, p.settings))
     expect(tlc.gross).toBeCloseTo(4260960.80512, 5)
     expect(tlc.unit).toBeCloseTo(14.86, 2)
@@ -31,7 +31,7 @@ describe("Storage planner", () => {
     expect(qlc.years[0].nodes).toBe(4)
   })
   it("charges additions once and recurring expenses on installed nodes", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const d = p.designs[1]
     const annual = project(d, { ...p.settings, growth: 20, lead: 3 })
     const upfront = project(d, { ...p.settings, growth: 20, upfront: true })
@@ -44,7 +44,7 @@ describe("Storage planner", () => {
     expect(annual.total.software).toBeLessThan(upfront.total.software)
   })
   it("keeps previous purchases through a demand dip and respects order batches", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const r = project(p.designs[0], {
       ...p.settings,
       years: 3,
@@ -55,7 +55,7 @@ describe("Storage planner", () => {
     expect(r.unit).toBeCloseTo(r.gross / (5400 * 12))
   })
   it("reconciles the ledger, categories and present value with purchases and refresh", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     Object.assign(p.settings, {
       growth: 20,
       life: 2,
@@ -95,7 +95,7 @@ describe("Storage planner", () => {
     expect(r.npv).toBeLessThan(r.net)
   })
   it("matches the fixed financial engine for a static fleet", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const d = p.designs[0]
     const m = d.model
     m.opex.discountRatePercent = 9
@@ -105,7 +105,7 @@ describe("Storage planner", () => {
     expect(r.npv).toBeCloseTo(calculateTco(m).npvTco, 5)
   })
   it("accounts for covered media, bundled energy, site billing and optional outages", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const d = p.designs[0]
     const s = {
       ...p.settings,
@@ -131,7 +131,7 @@ describe("Storage planner", () => {
     expect(project(d, { ...s, demand: 13 * 398.1312 }).years[0].racks).toBe(1)
   })
   it("sizes capacity media independently of the cache tier", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const d = p.designs[3]
     const r = project(d, p.settings)
     expect(r.years[0].read).toBeCloseTo(6 * 36 * 0.26)
@@ -144,7 +144,7 @@ describe("Storage planner", () => {
     )
   })
   it("enforces read, IOPS, write mix, latency, endurance, power and reserve limits", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const [tlc, , hdd] = p.designs
     expect(
       project(hdd, { ...p.settings, read: 78, reserve: 50 }).years[0].nodes
@@ -171,7 +171,7 @@ describe("Storage planner", () => {
     ).toContain("racks")
   })
   it("rejects impossible placement, empty and unreachable configurations", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const d = p.designs[1]
     d.model.workload.failureDomain = "server"
     expect(project(d, p.settings).years[0].nodes).toBe(8)
@@ -190,7 +190,7 @@ describe("Storage planner", () => {
     expect(decisionText(compare(p))).toContain("No design")
   })
   it("detects the crossover at a rack boundary and honors the input range", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     const analysis = explore(p)!
     expect(analysis.crossings[0].after.x).toBeCloseTo(140.4, 4)
     expect(analysis.crossings[0].before.nodes).toEqual([4, 9])
@@ -206,7 +206,7 @@ describe("Storage planner", () => {
     expect(explore(p)?.crossings[0].after.x).toBeCloseTo(296.63746, 4)
   })
   it("stress tests all corners, excluding unverified latency and handling ties", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     p.settings.spread = 0
     const result = stress(p)
     expect(result.stats[2].wins).toBe(16)
@@ -215,7 +215,7 @@ describe("Storage planner", () => {
     expect(stress(p).misses).toBe(16)
   })
   it("round-trips versioned snapshots and protects original defaults", () => {
-    const p = defaultPlan()
+    const p = legacyPlan()
     p.designs[0].name = "=SUM(2,3)"
     p.notes.labor = {
       source: "Équipe de Montréal",
@@ -229,7 +229,7 @@ describe("Storage planner", () => {
     expect(copy.notes).toEqual(p.notes)
     expect(planCsv(copy, compare(copy))).toContain("'=SUM(2,3)")
     expect(report(copy, compare(copy), explore(copy))).toContain("140.4")
-    expect(defaultPlan().designs[0].name).toBe("TLC flash")
+    expect(legacyPlan().designs[0].name).toBe("TLC flash")
     expect(() => parsePlan({ ...p, version: 2 })).toThrow()
     expect(() => parsePlan({ ...p, designs: [] })).toThrow()
     expect(parsePlan({ ...p, settings: { years: 10000 } }).settings.years).toBe(
@@ -241,7 +241,7 @@ describe("Storage planner", () => {
       for (const growth of [0, 10, 20, 30])
         for (const read of [0, 100, 200, 400, 600])
           for (const upfront of [true, false]) {
-            const p = defaultPlan()
+            const p = legacyPlan()
             Object.assign(p.settings, { demand, growth, read, upfront })
             for (const r of compare(p)) {
               expect(r.reason).toBe("")

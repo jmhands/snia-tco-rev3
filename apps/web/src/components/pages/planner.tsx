@@ -43,7 +43,13 @@ import {
   type Plan,
   type Dimension,
 } from "@/lib/planning"
-import { lines, lineNames, resolvedModel, type Result } from "@/lib/lifecycle"
+import {
+  compareFamilies,
+  lines,
+  lineNames,
+  resolvedModel,
+  type Result,
+} from "@/lib/lifecycle"
 import {
   decisionText,
   risks,
@@ -53,9 +59,16 @@ import {
   studyPair,
   report,
 } from "@/lib/decision"
+import { Numeric } from "./planner-number"
+import { ShelfFields, AddShelf } from "./shelf-fields"
+import { integrated, reference } from "@/lib/jbod"
+import { flashOnly, type Family } from "@/lib/planning"
 import "./planner.css"
 
 type Props = {
+  other: Plan
+  switchFamily: (family: Family) => void
+  archive?: () => void
   section: PlannerSection
   plan: Plan
   onPlan: (p: Plan) => void
@@ -68,49 +81,6 @@ type Props = {
 type Inputs = Pick<Props, "plan" | "onPlan">
 const pretty = (v: number) =>
   v.toLocaleString("en-US", { maximumFractionDigits: 3 })
-function Numeric({
-  label,
-  value,
-  onChange,
-  min = 0,
-  max = 1e10,
-  disabled = false,
-}: {
-  label: string
-  value: number
-  onChange: (n: number) => void
-  min?: number
-  max?: number
-  disabled?: boolean
-}) {
-  const [draft, setDraft] = useState<string | null>(null)
-  return (
-    <label>
-      {label}
-      <input
-        type="number"
-        min={min}
-        max={max}
-        step="any"
-        disabled={disabled}
-        value={draft ?? value}
-        onChange={(e) => {
-          const v = e.target.value
-          setDraft(v)
-          if (v !== "" && +v >= min && +v <= max) onChange(+v)
-        }}
-        onBlur={() => {
-          if (draft !== null && draft !== "" && Number.isFinite(+draft))
-            onChange(Math.min(max, Math.max(min, +draft)))
-          setDraft(null)
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur()
-        }}
-      />
-    </label>
-  )
-}
 function InputSet({ plan, onPlan, names }: { names: Key[] } & Inputs) {
   const s = plan.settings
   return (
@@ -125,7 +95,11 @@ function InputSet({ plan, onPlan, names }: { names: Key[] } & Inputs) {
         return (
           <Numeric
             key={k}
-            label={label}
+            label={
+              plan.family === "hdd" && k === "batch"
+                ? "Systems per order"
+                : label
+            }
             min={min}
             max={max}
             value={s[k]}
@@ -218,6 +192,7 @@ function EvidenceInputs({
   )
 }
 function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
+  const hdd = plan.family === "hdd"
   const [note, setNote] = useState<Key>("demand")
   const [source, setSource] = useState("")
   const [mediaOnly, setMediaOnly] = useState(false)
@@ -308,44 +283,62 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
       </section>
       <section className="panel inset">
         <h2>Designs in this plan</h2>
-        <p>
-          Each design is a snapshot. Open a copy in the editor, then add or
-          replace it here. Measurements apply per node. Zero means unknown.
-        </p>
-        <div className="actions">
-          <label>
-            Import from
-            <select value={source} onChange={(e) => setSource(e.target.value)}>
-              <option value="">Current editor model</option>
-              {saved.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button
-            disabled={plan.designs.length >= 12 || (mediaOnly && !mediaDrive)}
-            onClick={add}
-          >
-            <Plus />
-            Add design
-          </Button>
-        </div>
-        <label className="tick">
-          <input
-            type="checkbox"
-            checked={mediaOnly}
-            onChange={() => setMediaOnly(!mediaOnly)}
-          />
-          Media-only comparison · use {mediaDrive?.name || "a capacity drive"}{" "}
-          in {plan.designs[0].name}
-        </label>
-        {mediaOnly && (
-          <p>
-            New design uses this drive in every capacity bay. Other assumptions
-            stay fixed. Verify physical interface and bay compatibility.
-          </p>
+        {hdd ? (
+          <AddShelf plan={plan} onPlan={onPlan} />
+        ) : (
+          <>
+            <p>
+              Each design is a snapshot. Open a copy in the editor, then add or
+              replace it here. Measurements apply per node. Zero means unknown.
+            </p>
+            <div className="actions">
+              <label>
+                Import from
+                <select
+                  value={source}
+                  onChange={(e) => setSource(e.target.value)}
+                >
+                  <option value="">
+                    {flashOnly(editor)
+                      ? "Current editor model"
+                      : "Select an SSD model"}
+                  </option>
+                  {saved.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                disabled={
+                  !flashOnly(model) ||
+                  plan.designs.length >= 12 ||
+                  (mediaOnly && !mediaDrive)
+                }
+                onClick={add}
+              >
+                <Plus />
+                Add design
+              </Button>
+            </div>
+            <label className="tick">
+              <input
+                type="checkbox"
+                checked={mediaOnly}
+                onChange={() => setMediaOnly(!mediaOnly)}
+              />
+              Media-only comparison · use{" "}
+              {mediaDrive?.name || "a capacity drive"} in {plan.designs[0].name}
+            </label>
+            {mediaOnly && (
+              <p>
+                New design uses this drive in every capacity bay. Other
+                assumptions stay fixed. Verify physical interface and bay
+                compatibility.
+              </p>
+            )}
+          </>
         )}
         {plan.designs.map((d) => (
           <details key={d.id}>
@@ -369,36 +362,64 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                 value={d.p99}
                 onChange={(p99) => patch({ ...d, p99 })}
               />
-              <Numeric
-                label="Capacity SSD · DWPD"
-                value={d.dwpd}
-                onChange={(dwpd) => patch({ ...d, dwpd })}
-              />
+              {!hdd && (
+                <Numeric
+                  label="Capacity SSD · DWPD"
+                  value={d.dwpd}
+                  onChange={(dwpd) => patch({ ...d, dwpd })}
+                />
+              )}
               <Numeric
                 label="Measured reads · GB/s"
                 value={d.measuredRead}
                 onChange={(measuredRead) => patch({ ...d, measuredRead })}
               />
             </div>
+            {d.jbod && <ShelfFields design={d} shelf={d.jbod} patch={patch} />}
             <EvidenceInputs
               item={d.evidence}
               change={(evidence) => patch({ ...d, evidence })}
             />
             <div className="actions">
-              <Button variant="outline" onClick={() => edit(d)}>
-                Edit a copy
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  patch(makeDesign(d.id, d.name, structuredClone(model)))
-                  toast.success("Design replaced, measurements cleared", {
-                    action: { label: "Undo", onClick: () => onPlan(plan) },
-                  })
-                }}
-              >
-                Replace from {selected ? "saved model" : "editor"}
-              </Button>
+              {hdd ? (
+                <Button
+                  variant="outline"
+                  disabled={plan.designs.length >= 12}
+                  onClick={() =>
+                    onPlan({
+                      ...plan,
+                      designs: [
+                        ...plan.designs,
+                        {
+                          ...structuredClone(d),
+                          id: crypto.randomUUID(),
+                          name: d.name + " copy",
+                        },
+                      ],
+                    })
+                  }
+                >
+                  Duplicate design
+                </Button>
+              ) : (
+                <>
+                  <Button variant="outline" onClick={() => edit(d)}>
+                    Edit a copy
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={!flashOnly(model)}
+                    onClick={() => {
+                      patch(makeDesign(d.id, d.name, structuredClone(model)))
+                      toast.success("Design replaced, measurements cleared", {
+                        action: { label: "Undo", onClick: () => onPlan(plan) },
+                      })
+                    }}
+                  >
+                    Replace from {selected ? "saved model" : "editor"}
+                  </Button>
+                </>
+              )}
               <Button
                 variant="ghost"
                 disabled={plan.designs.length === 1}
@@ -472,16 +493,18 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                 [],
                 ["risk"],
               ] as Flag[][]
-            )[i].map((k) => (
-              <label key={k} className="tick">
-                <input
-                  type="checkbox"
-                  checked={s[k]}
-                  onChange={() => toggle(k)}
-                />
-                {flags[k]}
-              </label>
-            ))}
+            )[i]
+              .filter((k) => !hdd || k !== "excludeCache")
+              .map((k) => (
+                <label key={k} className="tick">
+                  <input
+                    type="checkbox"
+                    checked={s[k]}
+                    onChange={() => toggle(k)}
+                  />
+                  {flags[k]}
+                </label>
+              ))}
           </details>
         ))}
       </section>
@@ -524,6 +547,13 @@ function Schedule({ r }: { r: Result }) {
           in year one
         </span>
       </div>
+      {r.design.jbod && (
+        <p>
+          {reference(r.design.jbod)?.note ?? "Hosts have dedicated shelves."}{" "}
+          Inventory shows installed equipment at input prices. Annual spend
+          includes purchases, refreshes and operating costs.
+        </p>
+      )}
       <div className="scroll">
         <table>
           <thead>
@@ -553,8 +583,8 @@ function Schedule({ r }: { r: Result }) {
                     [
                       "Demand · TBe",
                       "Sized · TBe",
-                      "Nodes",
-                      "New nodes",
+                      r.design.jbod ? "Hosts" : "Nodes",
+                      r.design.jbod ? "New hosts" : "New nodes",
                       "Refreshes",
                       "Racks",
                       "Peak kW",
@@ -569,6 +599,40 @@ function Schedule({ r }: { r: Result }) {
                 ))}
               </tr>
             ))}
+            {r.design.jbod &&
+              (
+                [
+                  ["shelves", "Chassis incl. bases"],
+                  ["external", "External JBODs"],
+                  ["added", "New chassis"],
+                  ["refreshed", "Refreshed chassis"],
+                  ["disks", "Installed HDDs"],
+                  ["hotSpares", "Hot spares"],
+                  ["spinning", "Spinning data HDDs"],
+                  ["adapters", "External adapters"],
+                  ["cables", "SAS cables"],
+                  [
+                    "ru",
+                    integrated(r.design.jbod) ? "Occupied OU" : "Occupied RU",
+                  ],
+                  ["diskCost", "HDD inventory"],
+                  ["enclosureCost", "Chassis inventory"],
+                  ["attachmentCost", "Adapters & cables"],
+                  ["hostCost", "Host inventory"],
+                  ["networkCost", "Fabric inventory"],
+                ] as const
+              ).map(([key, label]) => (
+                <tr key={key}>
+                  <th>{label}</th>
+                  {r.years.map((y) => (
+                    <td key={y.year}>
+                      {key.endsWith("Cost")
+                        ? short(y.jbod![key])
+                        : pretty(y.jbod![key])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>
@@ -586,7 +650,98 @@ function Schedule({ r }: { r: Result }) {
     </section>
   )
 }
-function Comparison({ plan, onPlan, results, navigate }: Props) {
+function FamilyComparison({ plan, other }: Pick<Props, "plan" | "other">) {
+  const [swap, setSwap] = useState(false)
+  const source = swap ? other : plan
+  const rows = compareFamilies(source, swap ? plan : other)
+  const s = source.settings
+  const curve = demandCurve(s)
+  return (
+    <section className="panel inset">
+      <div className="split">
+        <h2>SSD and HDD · shared requirements</h2>
+        <label>
+          Use workload and site from
+          <select
+            value={source.family}
+            onChange={(e) => setSwap(e.target.value !== plan.family)}
+          >
+            <option value="ssd">SSD planner</option>
+            <option value="hdd">HDD planner</option>
+          </select>
+        </label>
+      </div>
+      <p>
+        {capacity(curve[0])} → {capacity(curve.at(-1)!)} over {s.years} years ·{" "}
+        {pretty(s.read)} GB/s · {pretty(s.iops)} random IOPS ·{" "}
+        {s.latency ? s.latency + " ms p99" : "No latency target"}
+      </p>
+      <p>
+        Both families use the selected plan’s constraints, lifecycle and the
+        facility and Internet rates of {source.designs[0].name}. Check license
+        rates, reduction, target fill and performance evidence before choosing.
+        An order counts whole systems for fixed HDD layouts.
+      </p>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              {[
+                "Family",
+                "Design",
+                "$/TBe/mo",
+                "Gross TCO",
+                "Year 1 GB/s",
+                "Year 1 IOPS",
+                "Reduction",
+                "License $/TB/mo",
+                "Final racks",
+              ].map((label) => (
+                <th key={label}>{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const d = r.design
+              const family = d.jbod ? "HDD" : "SSD"
+              const y = r.years[0]
+              return (
+                <tr key={family + d.id}>
+                  <th>{family}</th>
+                  <td>{d.name}</td>
+                  {r.reason ? (
+                    <td colSpan={7}>{r.reason}</td>
+                  ) : (
+                    <>
+                      <td>
+                        <b>{usd(r.unit, 2)}</b>
+                      </td>
+                      <td>{short(r.gross)}</td>
+                      <td>{pretty(y.read)}</td>
+                      <td>{formatIops(y.iops)}</td>
+                      <td>
+                        {s.reduction || d.model.workload.dataReductionRatio}×
+                      </td>
+                      <td>{usd(d.model.software.monthlyPerRawTB, 3)}</td>
+                      <td>{r.years.at(-1)!.racks}</td>
+                    </>
+                  )}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p>
+        This comparison is temporary. Share, export and reports use only the
+        active planner.
+      </p>
+    </section>
+  )
+}
+function Comparison({ plan, other, onPlan, results, navigate }: Props) {
+  const [cross, setCross] = useState(false)
   const [selected, setSelected] = useState("")
   const chosen =
     results.find((r) => r.design.id === selected && !r.reason) ?? results[0]
@@ -597,12 +752,26 @@ function Comparison({ plan, onPlan, results, navigate }: Props) {
       <section className="panel inset">
         <div className="split">
           <h2>Shared workload</h2>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={cross}
+            onClick={() => setCross(!cross)}
+          >
+            {cross ? "Close SSD and HDD comparison" : "Compare SSD and HDD"}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => navigate("plan")}>
             <SlidersHorizontal />
             All inputs
           </Button>
         </div>
         <Basics plan={plan} onPlan={onPlan} />
+        {plan.family === "hdd" && (
+          <p>
+            Example costs and bandwidth. Check disk pricing, controller limits,
+            licenses and Internet charges in Shelves &amp; hosts.
+          </p>
+        )}
         <div className="fine">
           <TrendingUp size={15} />
           <span>
@@ -613,9 +782,10 @@ function Comparison({ plan, onPlan, results, navigate }: Props) {
           </span>
         </div>
       </section>
+      {cross && <FamilyComparison plan={plan} other={other} />}
       <section className="panel rankings">
         <div className="split heading">
-          <h2>Cost per demanded TBe / month</h2>
+          <h2>{plan.family?.toUpperCase()} cost per demanded TBe / month</h2>
           <div className="legend">
             {["Acquisition", "Software", "Operations"].map((v, i) => (
               <span key={v}>
@@ -635,10 +805,12 @@ function Comparison({ plan, onPlan, results, navigate }: Props) {
         {results.map((r) => {
           const d = r.design
           const last = r.years.at(-1)
-          const media = d.model.server.driveAllocations
-            .filter((a) => a.role !== "cache")
-            .map((a) => d.model.drives.find((v) => v.id === a.driveId))
-            .filter((v) => !!v)
+          const media = d.jbod
+            ? d.model.drives
+            : d.model.server.driveAllocations
+                .filter((a) => a.role !== "cache")
+                .map((a) => d.model.drives.find((v) => v.id === a.driveId))
+                .filter((v) => !!v)
           const gap = results[0].gross
             ? (r.gross / results[0].gross - 1) * 100
             : 0
@@ -691,8 +863,16 @@ function Comparison({ plan, onPlan, results, navigate }: Props) {
                   <span>
                     {short(r.gross)}
                     <small>
-                      {last.nodes} {last.nodes === 1 ? "node" : "nodes"} ·{" "}
-                      {last.racks} {last.racks === 1 ? "rack" : "racks"}
+                      {last.jbod ? (
+                        <>
+                          {last.nodes} hosts · {last.jbod.shelves} chassis
+                        </>
+                      ) : (
+                        <>
+                          {last.nodes} {last.nodes === 1 ? "node" : "nodes"}
+                        </>
+                      )}{" "}
+                      · {last.racks} {last.racks === 1 ? "rack" : "racks"}
                     </small>
                   </span>
                   <span>
@@ -730,13 +910,24 @@ function Comparison({ plan, onPlan, results, navigate }: Props) {
       {!chosen.reason && <Schedule r={chosen} />}
       <section className="panel inset">
         <h2>What differs between designs</h2>
+        {plan.family === "hdd" && (
+          <p>
+            These are illustrative costs for physical layouts. More disks per
+            host reduce compute overhead but concentrate failures and can limit
+            bandwidth. Set a read or IOPS target to see when another system is
+            needed.
+          </p>
+        )}
         <div className="scroll">
           <table>
             <thead>
               <tr>
                 {[
                   "Design",
-                  "Layout",
+                  ...(plan.family === "hdd"
+                    ? ["HDDs / host", "Chassis / system"]
+                    : []),
+                  "Protection",
                   "Reduction",
                   "Fill",
                   "$/raw TB/mo",
@@ -759,6 +950,19 @@ function Comparison({ plan, onPlan, results, navigate }: Props) {
                 return (
                   <tr key={d.id}>
                     <th>{d.name}</th>
+                    {d.jbod && (
+                      <>
+                        <td>
+                          {reference(d.jbod)
+                            ? (d.jbod.filled * reference(d.jbod)!.shelves) /
+                              reference(d.jbod)!.hosts
+                            : "≤ " + d.jbod.filled * d.jbod.fanout}
+                        </td>
+                        <td>
+                          {reference(d.jbod)?.shelves ?? "≤ " + d.jbod.fanout}
+                        </td>
+                      </>
+                    )}
                     <td>{layout.label}</td>
                     <td>{w.dataReductionRatio}×</td>
                     <td>{w.capacityUtilizationPercent}%</td>
@@ -776,6 +980,49 @@ function Comparison({ plan, onPlan, results, navigate }: Props) {
           capacity earns no credit. Check quoted prices and workload
           measurements before purchase.
         </p>
+        {plan.family === "hdd" && (
+          <details>
+            <summary>How do these systems compare with Amazon S3?</summary>
+            <p>
+              Start with the same logical bytes and recovery window. One decimal
+              TB is about 931.32 S3 billing GB. Add requests, retrievals,
+              transfers, replicas and early deletion fees. For archives, include
+              restore time and the cost of a temporary copy.
+            </p>
+            <p>
+              These rankings cover owned equipment. AWS describes a storage
+              fleet with erasure coding but publishes no per-class bill of
+              materials in the cited sources. See{" "}
+              <a
+                className="underline"
+                href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html"
+                target="_blank"
+                rel="noreferrer"
+              >
+                S3 storage classes
+              </a>
+              ,{" "}
+              <a
+                className="underline"
+                href="https://aws.amazon.com/s3/pricing/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                regional rates
+              </a>{" "}
+              and{" "}
+              <a
+                className="underline"
+                href="https://github.com/jmhands/snia-tco-rev3/blob/develop/docs/HDD-ARCHITECTURES.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                hardware and cost assumptions
+              </a>
+              .
+            </p>
+          </details>
+        )}
       </section>
     </>
   )
@@ -940,7 +1187,7 @@ function Explorer({ plan, onPlan, study }: Inputs & { study: Sweep }) {
                     license: 10,
                     power: 1,
                     internet: 300,
-                    media: 500,
+                    media: plan.family === "hdd" ? 40 : 500,
                   }[dimension],
                 })
               }}
@@ -1108,7 +1355,9 @@ function Audit({
                   "Net",
                   "NPV",
                   "$/TBe/mo",
-                  "Nodes by year",
+                  plan.family === "hdd"
+                    ? "Hosts / chassis by year"
+                    : "Nodes by year",
                 ].map((v) => (
                   <th key={v}>{v}</th>
                 ))}
@@ -1126,7 +1375,13 @@ function Audit({
                       <td>{usd(r.net)}</td>
                       <td>{usd(r.npv)}</td>
                       <td>{usd(r.unit, 2)}</td>
-                      <td>{r.years.map((y) => y.nodes).join(" → ")}</td>
+                      <td>
+                        {r.years
+                          .map((y) =>
+                            y.jbod ? y.nodes + " / " + y.jbod.shelves : y.nodes
+                          )
+                          .join(" → ")}
+                      </td>
                     </>
                   )}
                 </tr>
@@ -1261,7 +1516,12 @@ function Audit({
                     <th>Order month</th>
                     {r.years.map((y) => (
                       <td key={y.year}>
-                        {y.added + y.refreshed ? y.orderMonth : "—"}
+                        {y.added +
+                        y.refreshed +
+                        (y.jbod?.added ?? 0) +
+                        (y.jbod?.refreshed ?? 0)
+                          ? y.orderMonth
+                          : "—"}
                       </td>
                     ))}
                     <td />
@@ -1320,17 +1580,42 @@ export function Planner(props: Props) {
   )
   return (
     <div className="planner">
+      <div
+        className="actions print:hidden"
+        role="group"
+        aria-label="Planner family"
+      >
+        {(["ssd", "hdd"] as const).map((family) => (
+          <Button
+            key={family}
+            variant={plan.family === family ? "default" : "outline"}
+            aria-pressed={plan.family === family}
+            onClick={() => props.switchFamily(family)}
+          >
+            {family === "ssd" ? "SSD · NVMe" : "HDD · JBOD"}
+          </Button>
+        ))}
+        {props.archive && (
+          <Button variant="ghost" onClick={props.archive}>
+            Download original v1 plan
+          </Button>
+        )}
+      </div>
       <div className="split">
         <div>
           <div className="eyebrow">
             <CheckCircle2 size={13} />
-            Storage TCO Lab · {plan.designs.length} designs
+            Storage TCO Lab · {plan.family === "hdd" ? "HDD" : "SSD"} ·{" "}
+            {plan.designs.length} designs
           </div>
           <h1>
             {
               {
-                compare: "Compare storage designs",
-                plan: "Plan inputs",
+                compare:
+                  plan.family === "hdd"
+                    ? "Compare HDD systems"
+                    : "Compare SSD systems",
+                plan: plan.family === "hdd" ? "Shelves & hosts" : "Plan inputs",
                 explore: "Break-even explorer",
                 audit: "Decision report",
               }[section]

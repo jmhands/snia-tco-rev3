@@ -48,6 +48,7 @@ import { SidebarTrigger } from "@workspace/ui/components/sidebar"
 
 import { useTheme } from "@/components/theme-provider"
 import {
+  HDD_SECTION_LABELS,
   SECTION_META,
   type SavedScenario,
   type SectionId,
@@ -118,8 +119,8 @@ export function SiteHeader({
             <BreadcrumbSeparator className="hidden sm:list-item" />
             <BreadcrumbItem className="min-w-0">
               <BreadcrumbPage className="truncate">
-                {hdd && activeSection === "plan"
-                  ? "Shelves & hosts"
+                {hdd
+                  ? HDD_SECTION_LABELS[activeSection]
                   : SECTION_META[activeSection].label}
               </BreadcrumbPage>
             </BreadcrumbItem>

@@ -352,3 +352,17 @@ export const SECTION_META: Record<
       "See full-term TCO, NPV cash flows, performance envelope, sensitivity drivers, and normalized scenario comparisons.",
   },
 }
+
+export const HDD_SECTION_LABELS: Record<SectionId, string> = {
+  compare: "Compare HDD systems",
+  plan: "Shelves & hosts",
+  explore: "Break-even explorer",
+  audit: "Decision report",
+  drive: "Drive config",
+  server: "Host & shelf config",
+  cluster: "Cluster config",
+  software: "Software & license",
+  workload: "Workload & reduction",
+  opex: "OpEx config",
+  summary: "Design TCO",
+}

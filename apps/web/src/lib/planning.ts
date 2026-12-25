@@ -142,6 +142,7 @@ export type Study = {
   high: number
 }
 export type Plan = {
+  selectedDesign?: string
   version: 1 | 2
   family?: Family
   settings: Settings
@@ -373,6 +374,12 @@ export function parsePlan(input: unknown): Plan {
       evidence: evidence(d.evidence),
     }
   })
+  if (
+    plan.family === "hdd" &&
+    raw.selectedDesign &&
+    ids.has(raw.selectedDesign)
+  )
+    plan.selectedDesign = raw.selectedDesign
   const s = raw.study
   if (s && Object.hasOwn(dimensions, s.dimension))
     plan.study = {

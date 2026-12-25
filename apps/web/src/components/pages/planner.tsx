@@ -23,7 +23,8 @@ import {
   formatDriveCapacity,
   type TcoModel,
   type SectionId,
-  type PlannerSection,
+  HDD_SECTION_LABELS,
+  SECTION_META,
   type SavedScenario,
 } from "@/lib/tco-model"
 import { getProtectionLayout } from "@/lib/durability"
@@ -45,6 +46,7 @@ import {
 } from "@/lib/planning"
 import {
   compareFamilies,
+  selectedResult,
   lines,
   lineNames,
   resolvedModel,
@@ -69,7 +71,7 @@ type Props = {
   other: Plan
   switchFamily: (family: Family) => void
   archive?: () => void
-  section: PlannerSection
+  section: SectionId
   plan: Plan
   onPlan: (p: Plan) => void
   navigate: (s: SectionId) => void
@@ -225,6 +227,7 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
   const patch = (d: Design) =>
     onPlan({
       ...plan,
+      ...(hdd ? { selectedDesign: d.id } : {}),
       designs: plan.designs.map((v) => (d.id === v.id ? d : v)),
     })
   const toggle = (k: Flag) =>
@@ -385,19 +388,17 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                 <Button
                   variant="outline"
                   disabled={plan.designs.length >= 12}
-                  onClick={() =>
+                  onClick={() => {
+                    const id = crypto.randomUUID()
                     onPlan({
                       ...plan,
+                      selectedDesign: id,
                       designs: [
                         ...plan.designs,
-                        {
-                          ...structuredClone(d),
-                          id: crypto.randomUUID(),
-                          name: d.name + " copy",
-                        },
+                        { ...structuredClone(d), id, name: d.name + " copy" },
                       ],
                     })
-                  }
+                  }}
                 >
                   Duplicate design
                 </Button>
@@ -426,6 +427,10 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                 onClick={() => {
                   onPlan({
                     ...plan,
+                    selectedDesign:
+                      plan.selectedDesign === d.id
+                        ? undefined
+                        : plan.selectedDesign,
                     designs: plan.designs.filter((v) => v !== d),
                   })
                   toast.info("Design removed", {
@@ -744,7 +749,10 @@ function Comparison({ plan, other, onPlan, results, navigate }: Props) {
   const [cross, setCross] = useState(false)
   const [selected, setSelected] = useState("")
   const chosen =
-    results.find((r) => r.design.id === selected && !r.reason) ?? results[0]
+    plan.family === "hdd"
+      ? selectedResult(plan, results)
+      : (results.find((r) => r.design.id === selected && !r.reason) ??
+        results[0])
   const max = Math.max(1, ...results.map((r) => r.gross))
   const curve = demandCurve(plan.settings)
   return (
@@ -819,7 +827,11 @@ function Comparison({ plan, other, onPlan, results, navigate }: Props) {
               key={d.id}
               className="rank choice"
               aria-pressed={r === chosen}
-              onClick={() => (r.reason ? navigate("plan") : setSelected(d.id))}
+              onClick={() => {
+                if (d.jbod) onPlan({ ...plan, selectedDesign: d.id })
+                else setSelected(d.id)
+                if (r.reason) navigate(d.jbod ? "summary" : "plan")
+              }}
             >
               <span className="design">
                 <b>{d.name}</b>
@@ -907,7 +919,7 @@ function Comparison({ plan, other, onPlan, results, navigate }: Props) {
           </button>
         </div>
       </section>
-      {!chosen.reason && <Schedule r={chosen} />}
+      {(!chosen.reason || chosen.design.jbod) && <Schedule r={chosen} />}
       <section className="panel inset">
         <h2>What differs between designs</h2>
         {plan.family === "hdd" && (
@@ -1572,6 +1584,122 @@ function Audit({
     </>
   )
 }
+function HddEditor({ section, plan, results, onPlan, navigate }: Props) {
+  const result = selectedResult(plan, results)
+  const d = result.design
+  const last = result.years.at(-1)
+  function patch(next: Design) {
+    onPlan({
+      ...plan,
+      selectedDesign: d.id,
+      designs: plan.designs.map((item) => (item.id === d.id ? next : item)),
+    })
+  }
+  if (!d.jbod) return null
+  const { settings } = plan
+  const siteOverride =
+    section === "opex" && settings.site && d !== plan.designs[0]
+  return (
+    <>
+      <section className="panel inset">
+        <div className="split">
+          <label>
+            HDD design
+            <select
+              value={d.id}
+              onChange={(e) =>
+                onPlan({ ...plan, selectedDesign: e.target.value })
+              }
+            >
+              {plan.designs.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name || "Unnamed design"}
+                </option>
+              ))}
+            </select>
+          </label>
+          {last && (
+            <div className="fine">
+              <span>
+                {settings.years}-year TCO <b>{short(result.gross)}</b>
+              </span>
+              <span>
+                Per demanded TBe / mo <b>{usd(result.unit, 2)}</b>
+              </span>
+              <span>
+                Final capacity <b>{capacity(last.capacity)}</b>
+              </span>
+            </div>
+          )}
+          <Button size="sm" variant="outline" onClick={() => navigate("plan")}>
+            All inputs
+          </Button>
+        </div>
+        {result.reason && <p role="status">{result.reason}</p>}
+        {section === "summary" ? (
+          last && (
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cost category</th>
+                    <th>Term spend</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines
+                    .filter((k) => result.total[k] !== 0)
+                    .map((k) => (
+                      <tr key={k}>
+                        <th>{lineNames[k]}</th>
+                        <td>{usd(result.total[k], 2)}</td>
+                      </tr>
+                    ))}
+                  <tr>
+                    <th>Gross TCO</th>
+                    <td>{usd(result.gross, 2)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : (
+          <>
+            {siteOverride && (
+              <p>
+                Facility and Internet rates come from {plan.designs[0].name}.
+                Change shared pricing in All inputs to use this design’s rates.
+              </p>
+            )}
+            {section === "workload" && (
+              <>
+                <h2>Shared demand</h2>
+                <Basics
+                  plan={plan}
+                  onPlan={(next) => onPlan({ ...next, selectedDesign: d.id })}
+                />
+                {(settings.reduction > 0 || settings.utilization > 0) && (
+                  <p>
+                    Shared reduction or target fill overrides the corresponding
+                    design inputs. Review overrides in All inputs.
+                  </p>
+                )}
+              </>
+            )}
+            <ShelfFields
+              key={d.id + section}
+              design={d}
+              shelf={d.jbod}
+              patch={patch}
+              section={section}
+            />
+          </>
+        )}
+      </section>
+      {last && <Schedule r={result} />}
+    </>
+  )
+}
 export function Planner(props: Props) {
   const { section, plan, navigate, results } = props
   const study = useMemo(
@@ -1609,17 +1737,11 @@ export function Planner(props: Props) {
             {plan.designs.length} designs
           </div>
           <h1>
-            {
-              {
-                compare:
-                  plan.family === "hdd"
-                    ? "Compare HDD systems"
-                    : "Compare SSD systems",
-                plan: plan.family === "hdd" ? "Shelves & hosts" : "Plan inputs",
-                explore: "Break-even explorer",
-                audit: "Decision report",
-              }[section]
-            }
+            {plan.family === "hdd"
+              ? HDD_SECTION_LABELS[section]
+              : section === "compare"
+                ? "Compare SSD systems"
+                : SECTION_META[section].label}
           </h1>
         </div>
         <div className="actions hidden-mobile print:hidden">
@@ -1653,8 +1775,10 @@ export function Planner(props: Props) {
         <Configuration {...props} />
       ) : section === "explore" ? (
         <Explorer {...props} study={study} />
-      ) : (
+      ) : section === "audit" ? (
         <Audit plan={plan} results={results} study={study} />
+      ) : (
+        <HddEditor {...props} />
       )}
       {section === "plan" && (
         <div className="actions">

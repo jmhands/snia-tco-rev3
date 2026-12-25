@@ -462,6 +462,9 @@ export function project(
     ],
   }
 }
+export function selectedResult(plan: Plan, results: Result[]) {
+  return results.find((r) => r.design.id === plan.selectedDesign) ?? results[0]
+}
 export function compare(plan: Plan) {
   return plan.designs
     .map((d) => project(d, plan.settings, plan.designs[0].model))

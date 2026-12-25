@@ -1,3 +1,4 @@
+import type { Result } from "@/lib/lifecycle"
 import type { ComponentType } from "react"
 import {
   BoxesIcon,
@@ -31,6 +32,7 @@ import {
 } from "@workspace/ui/components/sidebar"
 
 import {
+  HDD_SECTION_LABELS,
   formatCurrency,
   formatEffectiveCapacity,
   type SectionId,
@@ -61,12 +63,14 @@ function NavigationGroup({
   items,
   activeSection,
   summaryValue,
+  hdd = false,
   onSectionChange,
 }: {
   label: string
   items: NavigationItem[]
   activeSection: SectionId
-  summaryValue: number
+  summaryValue?: number
+  hdd?: boolean
   onSectionChange: (section: SectionId) => void
 }) {
   return (
@@ -78,19 +82,26 @@ function NavigationGroup({
         <SidebarMenu>
           {items.map((item) => {
             const Icon = item.icon
+            const title = hdd ? HDD_SECTION_LABELS[item.id] : item.label
 
             return (
               <SidebarMenuItem key={item.id}>
                 <SidebarMenuButton
                   isActive={activeSection === item.id}
-                  tooltip={item.label}
+                  tooltip={title}
                   onClick={() => onSectionChange(item.id)}
                 >
                   <Icon />
-                  <span>{item.label}</span>
+                  <span>{title}</span>
                 </SidebarMenuButton>
-                {item.id === "summary" ? (
-                  <SidebarMenuBadge title="Cost per utilized effective TB per month">
+                {item.id === "summary" && summaryValue !== undefined ? (
+                  <SidebarMenuBadge
+                    title={
+                      hdd
+                        ? "Cost per demanded effective TB per month"
+                        : "Cost per utilized effective TB per month"
+                    }
+                  >
                     {formatCurrency(summaryValue, 2)}/TBe
                   </SidebarMenuBadge>
                 ) : null}
@@ -104,7 +115,7 @@ function NavigationGroup({
 }
 
 export function AppSidebar({
-  hdd,
+  hddResult,
   activeSection,
   onSectionChange,
   tcoResults,
@@ -112,9 +123,27 @@ export function AppSidebar({
 }: Omit<React.ComponentProps<typeof Sidebar>, "results"> & {
   activeSection: SectionId
   onSectionChange: (section: SectionId) => void
-  hdd: boolean
+  hddResult?: Result
   tcoResults: TcoResults
 }) {
+  const hdd = !!hddResult
+  const last = hddResult?.years.at(-1)
+  const summaryValue = hddResult
+    ? last
+      ? hddResult.unit
+      : undefined
+    : tcoResults.tcoPerEffectiveTBMonth
+  const name = hddResult?.design.name ?? "Editor model"
+  const racks = last?.racks ?? tcoResults.rackCount
+  const detail =
+    hdd && !last
+      ? "Check constraints"
+      : formatEffectiveCapacity(
+          last?.capacity ?? tcoResults.effectiveCapacityTB
+        ) +
+        " · " +
+        racks +
+        (racks === 1 ? " rack" : " racks")
   const { isMobile, setOpenMobile } = useSidebar()
   const changeSection = (section: SectionId) => {
     onSectionChange(section)
@@ -178,57 +207,47 @@ export function AppSidebar({
             { id: "audit", label: "Decision report", icon: FileChartColumn },
           ]}
           activeSection={activeSection}
-          summaryValue={tcoResults.tcoPerEffectiveTBMonth}
           onSectionChange={changeSection}
         />
-        {!hdd && (
-          <>
-            {" "}
-            <NavigationGroup
-              label="Design editor"
-              items={buildItems}
-              activeSection={activeSection}
-              summaryValue={tcoResults.tcoPerEffectiveTBMonth}
-              onSectionChange={changeSection}
-            />
-            <NavigationGroup
-              label="Economics"
-              items={economicsItems}
-              activeSection={activeSection}
-              summaryValue={tcoResults.tcoPerEffectiveTBMonth}
-              onSectionChange={changeSection}
-            />
-          </>
-        )}
+        <NavigationGroup
+          label="Design editor"
+          items={buildItems}
+          hdd={hdd}
+          activeSection={activeSection}
+          onSectionChange={changeSection}
+        />
+        <NavigationGroup
+          label="Economics"
+          items={economicsItems}
+          hdd={hdd}
+          activeSection={activeSection}
+          summaryValue={summaryValue}
+          onSectionChange={changeSection}
+        />
       </SidebarContent>
-
-      {!hdd && (
-        <SidebarFooter className="p-2">
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                size="lg"
-                variant="outline"
-                tooltip={`${formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} utilized effective capacity`}
-                onClick={() => changeSection("summary")}
-              >
-                <BoxesIcon />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="flex items-center gap-2 font-medium">
-                    Editor model
-                    <Badge variant="secondary">Synced</Badge>
-                  </span>
-                  <span className="truncate font-mono text-[0.625rem] text-sidebar-foreground/60">
-                    {formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} ·{" "}
-                    {tcoResults.rackCount} rack
-                    {tcoResults.rackCount === 1 ? "" : "s"}
-                  </span>
+      <SidebarFooter className="p-2">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              size="lg"
+              variant="outline"
+              tooltip={name + " · " + detail}
+              onClick={() => changeSection("summary")}
+            >
+              <BoxesIcon />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex items-center gap-2 font-medium">
+                  <span className="truncate">{name}</span>
+                  <Badge variant="secondary">{hdd ? "HDD" : "Synced"}</Badge>
                 </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarFooter>
-      )}
+                <span className="truncate font-mono text-[0.625rem] text-sidebar-foreground/60">
+                  {detail}
+                </span>
+              </span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
     </Sidebar>
   )
 }

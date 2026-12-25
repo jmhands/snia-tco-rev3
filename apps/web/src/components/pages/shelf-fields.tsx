@@ -3,6 +3,7 @@ import { Button } from "@workspace/ui/components/button"
 import {
   DRIVE_PRESETS,
   sanitizeModel,
+  type SectionId,
   type TcoModel,
   type NicSpeedGbps,
 } from "@/lib/tco-model"
@@ -63,9 +64,11 @@ export function AddShelf({
             const d = Number(value)
               ? jbodDesign(Number(value), 3)
               : referenceDesign(value as Reference)
+            const id = crypto.randomUUID()
             onPlan({
               ...plan,
-              designs: [...plan.designs, { ...d, id: crypto.randomUUID() }],
+              selectedDesign: id,
+              designs: [...plan.designs, { ...d, id }],
             })
           }}
         >
@@ -84,7 +87,9 @@ export function ShelfFields({
   design: d,
   shelf: j,
   patch,
+  section,
 }: {
+  section?: SectionId
   design: Design
   shelf: Shelf
   patch: (d: Design) => void
@@ -122,7 +127,7 @@ export function ShelfFields({
       onChange={(v) => update({ ...m, [group]: { ...m[group], [key]: v } })}
     />
   )
-  return (
+  const topology = (
     <>
       {ref ? (
         <p>
@@ -142,6 +147,10 @@ export function ShelfFields({
           lower the number of shelves per host.
         </p>
       )}
+    </>
+  )
+  const disks = (
+    <>
       <h3>Disks</h3>
       <div className="inputs">
         <label>
@@ -188,6 +197,10 @@ export function ShelfFields({
           />
         ))}
       </div>
+    </>
+  )
+  const chassis = (
+    <>
       <h3>Chassis and connections</h3>
       <p>
         Leave spinning disks at zero for always-on storage. A lower simultaneous
@@ -228,107 +241,171 @@ export function ShelfFields({
         />
         Place shards on separate physical chassis
       </label>
-      <details>
-        <summary>Hosts, fabric and racks</summary>
-        <p>
-          Host price includes compute, NICs and internal components. Price
-          external attachments separately.{" "}
-          {ou ? "Use available Open Rack units after power shelves." : ""}
-        </p>
-        <div className="inputs">
-          {numeric("server", "unitCost", "$ / host")}
-          {numeric("server", "basePowerWatts", "W / host")}
-          {!ou && numeric("server", "rackUnits", "RU / host", 1, 60)}
-          {numeric("server", "sockets", "Sockets", 1, 8)}
-          {numeric("server", "coresPerSocket", "Cores / socket", 1, 1024)}
-          {numeric("server", "nicCount", "NICs / host", 1, 32)}
-          {numeric("server", "portsPerNic", "Ports / NIC", 1, 32)}
-          <label>
-            Gb/s per port
-            <select
-              value={m.server.nicSpeedGbps}
-              onChange={(e) =>
-                update({
-                  ...m,
-                  server: {
-                    ...m.server,
-                    nicSpeedGbps: Number(e.target.value) as NicSpeedGbps,
-                  },
-                })
-              }
-            >
-              {[100, 200, 400, 800].map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-          </label>
-          {numeric(
-            "cluster",
-            "networkOverheadWattsPerServer",
-            "Network W / host"
-          )}
-          {numeric(
-            "cluster",
-            "rackCapacityRU",
-            "Available " + unit + " / rack",
-            1,
-            100
-          )}
-          {numeric("cluster", "maxPowerKwPerRack", "kW / rack", 0, 100)}
-          {numeric("cluster", "switchCount", "Minimum switches", 1, 4096)}
-          {numeric("cluster", "switchRackUnits", unit + " / switch", 1, 60)}
-          {numeric("cluster", "switchPowerWatts", "W / switch")}
-          {numeric("cluster", "switchCostPerPort", "$ / switch port")}
-          {numeric("cluster", "hostOpticCost", "$ / host optic")}
-          {numeric("cluster", "switchOpticCost", "$ / switch optic")}
-        </div>
-      </details>
-      <details>
-        <summary>Protection, software and operations</summary>
-        <div className="inputs">
-          {numeric("workload", "dataShards", "EC data shards", 2, 20)}
-          {numeric("workload", "parityShards", "EC parity shards", 1, 10)}
-          {numeric(
-            "workload",
-            "capacityUtilizationPercent",
-            "Target fill · %",
-            1,
-            100
-          )}
-          {numeric(
-            "workload",
-            "dataReductionRatio",
-            "Data reduction · ×",
-            1,
-            100
-          )}
-          {numeric(
-            "workload",
-            "activeDutyCyclePercent",
-            "Active duty · %",
-            0,
-            100
-          )}
-          {numeric("software", "upfrontPerRawTB", "Upfront $ / raw TB")}
-          {numeric("software", "upfrontPerServer", "Upfront $ / host")}
-          {numeric("software", "monthlyPerCore", "Monthly $ / core")}
-          {numeric("software", "monthlyPerRawTB", "Monthly $ / raw TB")}
-          {numeric("opex", "electricityPerKwh", "$ / kWh")}
-          {numeric("opex", "pue", "PUE", 1)}
-          {numeric("opex", "coloPerKwMonth", "$ / kW-month")}
-          {numeric("opex", "internetBandwidthGbps", "Internet Gb/s")}
-          {numeric("opex", "internetPerGbpsMonth", "$ / Gb/s-month")}
-          {numeric("opex", "annualAdminCost", "Annual admin · $")}
-          {numeric(
-            "opex",
-            "annualHardwareSupportPercent",
-            "Annual support · %",
-            0,
-            100
-          )}
-          {numeric("opex", "driveReplacementLabor", "Labor $ / HDD swap")}
-        </div>
-      </details>
     </>
   )
+  const host = (
+    <>
+      <h3>Host</h3>
+      <p>
+        Host price includes compute, NICs and internal components. Price
+        external attachments separately.{" "}
+        {ou ? "Use available Open Rack units after power shelves." : ""}
+      </p>
+      <div className="inputs">
+        {numeric("server", "unitCost", "$ / host")}
+        {numeric("server", "basePowerWatts", "W / host")}
+        {!ou && numeric("server", "rackUnits", "RU / host", 1, 60)}
+        {numeric("server", "sockets", "Sockets", 1, 8)}
+        {numeric("server", "coresPerSocket", "Cores / socket", 1, 1024)}
+        {numeric("server", "nicCount", "NICs / host", 1, 32)}
+        {numeric("server", "portsPerNic", "Ports / NIC", 1, 32)}
+        <label>
+          Gb/s per port
+          <select
+            value={m.server.nicSpeedGbps}
+            onChange={(e) =>
+              update({
+                ...m,
+                server: {
+                  ...m.server,
+                  nicSpeedGbps: Number(e.target.value) as NicSpeedGbps,
+                },
+              })
+            }
+          >
+            {[100, 200, 400, 800].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        {numeric(
+          "cluster",
+          "networkOverheadWattsPerServer",
+          "Network W / host"
+        )}
+      </div>
+    </>
+  )
+  const cluster = (
+    <>
+      <h3>Racks and switches</h3>
+      <div className="inputs">
+        {numeric(
+          "cluster",
+          "rackCapacityRU",
+          "Available " + unit + " / rack",
+          1,
+          100
+        )}
+        {numeric("cluster", "maxPowerKwPerRack", "kW / rack", 0, 100)}
+        {numeric("cluster", "switchCount", "Minimum switches", 1, 4096)}
+        {numeric("cluster", "switchRackUnits", unit + " / switch", 1, 60)}
+        {numeric("cluster", "switchPowerWatts", "W / switch")}
+        {numeric("cluster", "switchCostPerPort", "$ / switch port")}
+        {numeric("cluster", "hostOpticCost", "$ / host optic")}
+        {numeric("cluster", "switchOpticCost", "$ / switch optic")}
+      </div>
+    </>
+  )
+  const workload = (
+    <>
+      <h3>Protection and utilization</h3>
+      <div className="inputs">
+        {numeric("workload", "dataShards", "EC data shards", 2, 20)}
+        {numeric("workload", "parityShards", "EC parity shards", 1, 10)}
+        {numeric(
+          "workload",
+          "capacityUtilizationPercent",
+          "Target fill · %",
+          1,
+          100
+        )}
+        {numeric(
+          "workload",
+          "dataReductionRatio",
+          "Data reduction · ×",
+          1,
+          100
+        )}
+        {numeric(
+          "workload",
+          "activeDutyCyclePercent",
+          "Active duty · %",
+          0,
+          100
+        )}
+      </div>
+    </>
+  )
+  const software = (
+    <>
+      <h3>License rates</h3>
+      <div className="inputs">
+        {numeric("software", "upfrontPerRawTB", "Upfront $ / raw TB")}
+        {numeric("software", "upfrontPerServer", "Upfront $ / host")}
+        {numeric("software", "monthlyPerCore", "Monthly $ / core")}
+        {numeric("software", "monthlyPerRawTB", "Monthly $ / raw TB")}
+      </div>
+    </>
+  )
+  const opex = (
+    <>
+      <h3>Facility and operations</h3>
+      <div className="inputs">
+        {numeric("opex", "electricityPerKwh", "$ / kWh")}
+        {numeric("opex", "pue", "PUE", 1)}
+        {numeric("opex", "coloPerKwMonth", "$ / kW-month")}
+        {numeric("opex", "internetBandwidthGbps", "Internet Gb/s")}
+        {numeric("opex", "internetPerGbpsMonth", "$ / Gb/s-month")}
+        {numeric("opex", "annualAdminCost", "Annual admin · $")}
+        {numeric(
+          "opex",
+          "annualHardwareSupportPercent",
+          "Annual support · %",
+          0,
+          100
+        )}
+        {numeric("opex", "driveReplacementLabor", "Labor $ / HDD swap")}
+      </div>
+    </>
+  )
+  switch (section) {
+    case "drive":
+      return disks
+    case "server":
+      return (
+        <>
+          {topology}
+          {chassis}
+          {host}
+        </>
+      )
+    case "cluster":
+      return cluster
+    case "workload":
+      return workload
+    case "software":
+      return software
+    case "opex":
+      return opex
+    default:
+      return (
+        <>
+          {topology}
+          {disks}
+          {chassis}
+          <details>
+            <summary>Hosts, fabric and racks</summary>
+            {host}
+            {cluster}
+          </details>
+          <details>
+            <summary>Protection, software and operations</summary>
+            {workload}
+            {software}
+            {opex}
+          </details>
+        </>
+      )
+  }
 }

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { compare, compareFamilies, project } from "../src/lib/lifecycle"
+import {
+  compare,
+  compareFamilies,
+  project,
+  selectedResult,
+} from "../src/lib/lifecycle"
 import {
   defaultPlan,
   parsePlan,
@@ -13,6 +18,25 @@ import {
 import { explore, planCsv } from "../src/lib/decision"
 
 describe("Independent planners", () => {
+  it("keeps the chosen HDD design in the editor after reranking, failed constraints and reload", () => {
+    const p = defaultPlan("hdd")
+    expect(selectedResult(p, compare(p)).design.id).toBe("dx1")
+    p.selectedDesign = "meta7"
+    p.settings.read = 80
+    const copy = decodePlan(encodePlan(p))
+    expect(compare(copy)[0].design.id).toBe("meta5")
+    const selected = selectedResult(copy, compare(copy))
+    expect(selected.design.id).toBe("meta7")
+    expect(selected.years.at(-1)?.nodes).toBe(4)
+    copy.settings.rackLimit = 1
+    const blocked = selectedResult(copy, compare(copy))
+    expect(blocked.design.id).toBe("meta7")
+    expect(blocked.reason).toContain("rack")
+    copy.designs = copy.designs.filter((d) => d.id !== "meta7")
+    const removed = parsePlan(copy)
+    expect(removed.selectedDesign).toBeUndefined()
+    expect(selectedResult(removed, compare(removed))).toBeDefined()
+  })
   it("preserves each family through sharing and rejects mixed plans", () => {
     const a = defaultPlan(),
       b = defaultPlan("hdd")

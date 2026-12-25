@@ -14,7 +14,7 @@ import {
   flashOnly,
   splitLegacy,
 } from "@/lib/planning"
-import { compare } from "@/lib/lifecycle"
+import { compare, selectedResult } from "@/lib/lifecycle"
 import { planCsv } from "@/lib/decision"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ModelPages } from "@/components/model-pages"
@@ -188,8 +188,8 @@ export function App() {
   const plan = work[work.active]
   const setPlan = (value: Plan) =>
     setWork((prev) => ({ ...prev, [value.family!]: value }))
-  const planning = planningSection(activeSection)
-  const hdd = planning && work.active === "hdd"
+  const hdd = work.active === "hdd"
+  const planning = hdd || planningSection(activeSection)
   const plans = React.useMemo(() => compare(plan), [plan])
   const [customScenarios, setCustomScenarios] =
     React.useState<SavedScenario[]>(loadSavedScenarios)
@@ -410,6 +410,7 @@ export function App() {
             return
           }
           if (!Array.isArray(parsed?.drives) || !parsed.server) throw Error()
+          setWork({ ...work, active: "ssd" })
           setActiveSection("summary")
           const sanitized = sanitizeModel(parsed)
           const previousModel = structuredClone(model)
@@ -417,7 +418,11 @@ export function App() {
           toast.success(`Imported scenario from ${file.name}`, {
             action: {
               label: "Undo",
-              onClick: () => setModel(previousModel),
+              onClick: () => {
+                setModel(previousModel)
+                setWork(work)
+                setActiveSection(activeSection)
+              },
             },
           })
         } catch {
@@ -426,7 +431,7 @@ export function App() {
       }
       reader.readAsText(file)
     },
-    [model, work, setActiveSection]
+    [model, work, setActiveSection, activeSection]
   )
 
   const exportSummary = React.useCallback(() => {
@@ -607,7 +612,7 @@ export function App() {
       }
     >
       <AppSidebar
-        hdd={hdd}
+        hddResult={hdd ? selectedResult(plan, plans) : undefined}
         activeSection={activeSection}
         onSectionChange={setActiveSection}
         tcoResults={results}
@@ -695,7 +700,11 @@ export function App() {
               <Planner
                 key={work.active}
                 other={work[work.active === "ssd" ? "hdd" : "ssd"]}
-                switchFamily={(active) => setWork({ ...work, active })}
+                switchFamily={(active) => {
+                  if (active !== work.active && !planningSection(activeSection))
+                    setActiveSection("compare")
+                  setWork({ ...work, active })
+                }}
                 archive={
                   work.archive
                     ? () =>

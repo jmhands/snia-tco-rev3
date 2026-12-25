@@ -2,7 +2,7 @@
 
 This document describes the calculation model behind Storage TCO Lab. Its purpose is to make every major output traceable to a user-controlled assumption.
 
-## Model scope
+## Fixed configuration scope
 
 The model estimates the acquisition and full-term operating cost of a scale-out storage cluster. It connects seven groups of assumptions:
 
@@ -66,7 +66,7 @@ flowchart TD
 
 ### Raw capacity
 
-Raw installed capacity is the capacity physically present in the cluster:
+Capacity-tier raw TB excludes cache. Media cost, power and default raw license charges include cache. For capacity drives,
 
 ```text
 Raw TB = S × Σ(Dᵢ × Cᵢ)
@@ -158,7 +158,7 @@ The Rev 1 reference uses $50,000 for a 64-port 800G switch, represented as $781.
 
 ```text
 Total RU = S × server RU + switch count × switch RU
-Rack count = max(1, ceil(total RU / rack capacity RU))
+Rack count = max(1, ceil(total RU / rack capacity RU), ceil(peak IT kW / enabled kW limit))
 ```
 
 Internet bandwidth is configured per rack, so adding enough equipment to cross a rack boundary increases network OpEx by one full rack allocation.
@@ -357,7 +357,7 @@ When the discount rate and residual value are set to their `0%` defaults, `NPV T
 
 ## Rev 1 defaults
 
-The defaults are defined in `apps/web/src/lib/tco-model.ts`. Highlights include:
+The defaults are defined in `apps/web/src/lib/tco-presets.ts`. Highlights include:
 
 - Five-year deployment term
 - 12 storage servers
@@ -373,7 +373,7 @@ The defaults are defined in `apps/web/src/lib/tco-model.ts`. Highlights include:
 - 100 Gb/s Internet per rack at $100/Gb/s/month
 - 3% annual hardware support
 
-Use **Reset model** in the application to return to this baseline.
+Use **Reset model** in the fixed design editor to return to this baseline.
 
 ## Persistence, scenarios, and export
 
@@ -383,28 +383,47 @@ The application stores the active model and user-saved scenarios as validated JS
 - **Export / Import scenario JSON** — saves or loads the complete input assumption set as `.json`
 - **Export summary CSV** — exports the cost ledger, media breakdown, and annual cash-flow schedule
 
-## Known boundaries
+## Planner v1
 
-The current implementation does not include:
+The planner starts with the four reference designs and a five-year demand of 4,777.5744 TBe each year. It recalculates installed node counts. It uses each design's server, media, switch floor, workload and operating rates. The shared term, discount and resale settings override corresponding editor values. A nonzero shared utilization or data reduction overrides each design. Shared facility pricing uses the first design's power, PUE, colocation and Internet rates. Compare the actual differences before treating results as a media comparison. The media-only option copies the first design and fills its capacity bays with the source's first allocated capacity profile. Check chassis, interface and power compatibility independently.
 
-- Taxes, financing, discount rate, net present value, or residual value
-- Capacity growth and phased purchasing
-- Vendor discount schedules or volume tiers
-- Installation, migration, decommissioning, or disposal cost
-- Downtime, SLA penalties, or business impact
-- Detailed cooling, UPS, or generator modeling beyond PUE
-- Oversubscription, fabric topology, switch redundancy policy, or cable cost beyond the reference optic model
-- Separate labor tiers, benefits, or staffing growth
-- Correlated durability events or fleet-level loss probability
+### Sizing
 
-These boundaries are intentional so the Rev 1 model remains understandable and easy to audit.
+- Demand grows once at the start of each year or follows the custom TBe schedule. All-upfront uses peak demand for every purchase decision. The recurring calculation uses the fleet in service each year. Purchases are rounded up to the requested batch. Existing nodes remain online during dips. Lead time shifts the order month relative to launch month zero.
+- Take the largest node count required for capacity, shard placement, sequential reads, random IOPS, sustained daily writes or SSD endurance. Node-level placement requires at least one server per shard. Drive-level placement requires enough capacity drives for a full set. This is a placement screen, not a simulation of individual stripes. Parity is a minimum shard count. The separate editor durability estimate retains its independent-failure assumptions.
+- Read GB/s uses the lower of the capacity-tier read sum and negotiated host links. A measured per-node read rate replaces the media estimate, still capped by host links. Writes use capacity-tier media speed divided by the protection factor. Rebuild reserve derates both. Cache bursts are excluded from back-end ceilings. These limits omit controller and protocol overhead, contention, write amplification beyond protection and tail behavior. Validate with benchmarks.
+- Mixed IOPS uses the lowest ceiling implied by media IOPS adjusted for write fraction and protection, read and write rates divided by their respective traffic fractions and block size, and host bandwidth. Sequential and random targets are separate tests. A p99 constraint requires measured latency for the candidate. Daily writes test sustained media bandwidth and, for SSD capacity tiers, rated drive writes per day times raw TB divided by the protection factor. Cache endurance needs separate validation.
+- Increase switches for host ports, then try balanced and packed switch layouts and fit whole hosts to RU and power limits. These layouts are conservative heuristics. No claim of optimal packing, site redundancy or uplink oversubscription is made. Missing required measurements, over-budget power or racks, impossible placement, or needing more than 512 nodes excludes a design from ranking.
 
-## Implementation references
+### Annual ledger
 
-| Concern                                           | Source                                    |
-| ------------------------------------------------- | ----------------------------------------- |
-| Defaults, capacity, cost, power, network, and TCO | `apps/web/src/lib/tco-model.ts`           |
-| Protection layouts and durability                 | `apps/web/src/lib/durability.ts`          |
-| Model configuration interface                     | `apps/web/src/components/model-pages.tsx` |
-| Persistence, reset, navigation, and CSV export    | `apps/web/src/App.tsx`                    |
-| Shared shadcn components and SNIA theme tokens    | `packages/ui/src`                         |
+Each addition pays the incremental server, fabric and media bill at the current price trend. Each delivery batch refreshes after its own service life. Refresh buys an equivalent batch and retires the prior equipment. The plan assumes transferable perpetual licenses, a common annual hardware price trend, and one shipment per purchase year. Support is based on installed acquisition value. Cold spares are an additional percentage of media cost. Configure support coverage to avoid double-counting paid replacements.
+
+Acquisition includes equipment, cold spares, hardware tax, freight, installation and initial migration. Initial migration includes labor and a charge on starting demand. Parallel operation is spread over the requested months. Optional costs include license minimums and annual renewals, energy escalation, administration and on-call staffing growth, refresh overlap, sanitization and disposal. Internet can be contracted per rack or once per site. Electricity can be bundled. Expected outage exposure is incidents per year times hours per incident times business impact per hour. It stays separate until explicitly enabled.
+
+Gross cost sums all cost lines before resale. Net cost subtracts credits on retired hardware at refresh and on the remaining equipment at term end. The same residual percentage applies to each purchase batch's acquisition price. Purchases, initial licenses, installation, migration and refresh transactions occur at the start of the year. Recurring charges and final retirement occur at year-end. Discount each net cash flow at its own time. The model does not estimate borrowing costs, tax depreciation or depreciation tax shields.
+
+```text
+Demand unit cost = gross cost / sum(yearly demand TBe × 12)
+Sized unit cost = gross cost / sum(yearly sized TBe × 12)
+```
+
+Annual gross, net, NPV and categories use unrounded dollars. The CSV includes annual line items and model inputs. UI amounts are rounded for display. A blank source means the assumption still needs review. Record evidence for known zero costs. Share links include all design snapshots, overrides and source notes. They are encoded, not confidential. Plan JSON is the durable interchange format. The fixed editor also accepts its existing JSON and scenario links.
+
+### Sensitivity and limits
+
+The explorer resizes a pair of designs at 101 points and bisects intervals with a detected change in the cheaper feasible design. A jump may occur at an equipment boundary. Multiple crossings between adjacent samples may be missed. Narrow the range for finer inspection. Media price changes the first candidate's capacity profiles. The license sweep changes its monthly raw TB charge. Power and Internet rates apply to both designs. Growth replaces a custom curve only during the sweep.
+
+The stress table reruns all 16 high/low combinations of media price, recurring raw TB licenses, electricity price and reduction ratio with one common relative range and a reduction floor of 1×. Each shock is shared across designs. Ties count for each least-cost design. Frequencies are descriptive, with no inferred probabilities.
+
+### Staging checklist
+
+1. On a fresh plan verify the Rev 1 TLC total of $4,260,960.81. QLC should show four nodes, 25% extra capacity and $11.56 per demanded TBe-month versus $9.25 per sized TBe-month.
+2. Set 20% growth. QLC purchases should reach 4, 4, 5, 6 and 7 nodes. Compare staged ($4,535,898) with upfront ($5,137,556). Limit the site to one rack and check the exclusion years.
+3. Reset the plan. Check the HDD to QLC crossover just above 140.4 GB/s and the change to TLC as lowest cost at 600 GB/s across all four presets.
+4. Test an imported fixed scenario, media-only copy, an unknown latency measurement, and a refresh with resale. Check report, CSV and JSON. Open a shared copy, edit and reload it, and check that the original local plan remains available.
+5. Check both themes, small screens, keyboard navigation and report printing. Compare the staging commit to the tested build.
+
+### Implementation
+
+The fixed engine lives in `apps/web/src/lib/tco-calculate.ts`. Planner inputs and versioned snapshots are in `planning.ts`, annual calculations in `lifecycle.ts`, and analysis and reports in `decision.ts`. Regression tests run with `bun test`.

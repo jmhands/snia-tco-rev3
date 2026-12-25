@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <code>Rev 1 candidate</code> · <code>React 19</code> · <code>TypeScript</code> · <code>Vite</code> · <code>shadcn/ui</code> · <code>Tailwind CSS</code>
+  <code>Planner v1</code> · <code>React 19</code> · <code>TypeScript</code> · <code>Vite</code> · <code>shadcn/ui</code> · <code>Tailwind CSS</code>
 </p>
 
 <p align="center">
@@ -23,7 +23,9 @@
 
 Storage TCO Lab turns drive, server, cluster, protection, software, and operating assumptions into a single auditable total cost of ownership model. It is based on the structure of the SNIA Storage TCO 2.0 model and extends it with modern NVMe, 800G fabric, colocation, licensing, data-reduction, and durability controls.
 
-The application is designed for fast scenario work: nearly every numeric assumption is a slider, derived values update immediately, configurations persist in the browser, and the final cost ledger can be exported to CSV.
+Start on **Compare designs**. Enter the demand in effective TB, annual growth, term and peak read requirement. Select a design to see its annual purchases. **Plan inputs** covers constraints, contracts, migration, refresh, risk and source notes. **Break-even** tests a pair of designs and stresses the entire field. **Decision report** includes a printable summary and an expandable cost ledger.
+
+The planner works with snapshots. Use **Edit a copy** to customize hardware in the design editor. Return to **Plan inputs** to add the editor model or replace a snapshot. The existing **Fixed TCO** screen still calculates the exact configuration in the editor. Reset, Share and Export act on the current workspace. Plan JSON includes every design and assumption. Anyone who receives a share link can read its contents. Shared edits live in the current browser tab, so export JSON to keep them.
 
 This model makes the capacity journey explicit:
 
@@ -31,7 +33,7 @@ This model makes the capacity journey explicit:
 Raw TB → Protected TB → Data-reduced TBe → Utilized TBe
 ```
 
-`Utilized TBe` is the effective capacity remaining after data protection, data reduction, and the configured utilization target. It is the denominator used for normalized TCO.
+`Utilized TBe` is the effective capacity remaining after data protection, data reduction, and the configured utilization target. Fixed TCO uses this denominator. Planner rankings instead use the total TBe-months of shared demand, so overbuying does not improve rank. See [planner methodology](docs/MODEL.md#planner-v1).
 
 ## What the model covers
 
@@ -47,7 +49,7 @@ Raw TB → Protected TB → Data-reduced TBe → Utilized TBe
 
 ## Rev 1 baseline
 
-The reset action returns the model to this opinionated five-year reference scenario:
+Reset in the editor restores the five-year reference scenario. Reset in the planner restores the four reference designs and the following baseline demand.
 
 | Assumption      | Default                                                                                   |
 | --------------- | ----------------------------------------------------------------------------------------- |
@@ -140,16 +142,32 @@ The production bundle is written to `apps/web/dist`.
 
 ### Deploy to Cloudflare Pages
 
-After authenticating Wrangler with `bunx wrangler@latest login`, publish the current production bundle with:
+Cloudflare Pages uses manual Wrangler uploads. GitHub Actions verifies pushes and pull requests on both branches. The Pages project has no Git provider attached. Authenticate with `wrangler login` if needed. Run commands from the repository root.
 
-```bash
-bun run build
-bunx wrangler@latest pages deploy apps/web/dist \
-  --project-name snia-tco-rev3 \
-  --branch main
-```
+1. Push `develop` and verify the branch and CI run. Build a clean checkout of that revision and upload the **preview**.
 
-The production site is available at [snia-tco-rev3.pages.dev](https://snia-tco-rev3.pages.dev/).
+   ```sh
+   git switch develop
+   git pull --ff-only
+   git status --short --branch
+   bun install --frozen-lockfile
+   bun run verify
+   wrangler pages deploy apps/web/dist --project-name snia-tco-rev3 --branch develop
+   ```
+
+2. Test [staging](https://develop.snia-tco-rev3.pages.dev/) and record the unique deployment URL and commit. Check the [release cases](docs/MODEL.md#staging-checklist) before merging a PR from `develop` into `main`.
+3. After approval and a green merge build, deploy **production** manually from the merged `main` checkout.
+
+   ```sh
+   git switch main
+   git pull --ff-only
+   git status --short --branch
+   bun install --frozen-lockfile
+   bun run verify
+   wrangler pages deploy apps/web/dist --project-name snia-tco-rev3 --branch main
+   ```
+
+4. Check [sniatco.org](https://sniatco.org/) and [the production Pages domain](https://snia-tco-rev3.pages.dev/). Verify the commit and environment with `wrangler pages deployment list --project-name snia-tco-rev3`. For rollback, select the previous known-good production deployment in Cloudflare Pages and verify both domains again.
 
 ## Useful commands
 

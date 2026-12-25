@@ -1,0 +1,280 @@
+import { REFERENCE_SCENARIOS, sanitizeModel, type TcoModel } from "./tco-model"
+
+// label, initial value, minimum, maximum, integer
+type Spec = [string, number, number?, number?, boolean?]
+export const fields = {
+  spread: ["Stress range · ±%", 20, 0, 90],
+  demand: ["Starting demand · TBe", 4777.5744, 1, 1e8],
+  growth: ["Annual growth · %", 0, 0, 200],
+  years: ["Term · years", 5, 1, 20, true],
+  read: ["Peak reads · GB/s", 0],
+  iops: ["Random IOPS", 0],
+  block: ["Block size · KiB", 4, 1, 4096],
+  writes: ["Write mix · %", 0, 0, 100],
+  reserve: ["Rebuild reserve · %", 0, 0, 95],
+  latency: ["Max p99 latency · ms", 0],
+  daily: ["Host writes · TB/day", 0],
+  parity: ["Min. parity shards", 0, 0, 10, true],
+  rackLimit: ["Rack budget", 0, 0, 10000, true],
+  powerLimit: ["Site IT limit · kW", 0],
+  reduction: ["Shared reduction · ×", 0, 0, 100],
+  utilization: ["Shared target fill · %", 0, 0, 100],
+  batch: ["Nodes per order", 1, 1, 512, true],
+  lead: ["Order lead · months", 0, 0, 36, true],
+  discount: ["Discount rate · %", 0, 0, 50],
+  residual: ["Resale at retirement · %", 0, 0, 100],
+  trend: ["Annual hardware price Δ · %", 0, -50, 100],
+  install: ["Install · $/node", 0],
+  freight: ["Shipping · $/order", 0],
+  tax: ["Hardware tax · %", 0, 0, 100],
+  migration: ["Migration labor · hours", 0],
+  labor: ["Labor · $/hour", 0],
+  transfer: ["Data transfer · $/TBe", 0],
+  overlap: ["Old system · $/mo", 0],
+  dual: ["Parallel run · months", 0, 0, 240],
+  spares: ["Cold spares · % of media", 0, 0, 100],
+  escalator: ["Power price growth · %/yr", 0, -50, 100],
+  renewal: ["License growth · %/yr", 0, -50, 100],
+  minimum: ["License minimum · $/mo", 0],
+  oncall: ["On-call labor · hours/mo", 0],
+  staffing: ["Annual staffing growth · %", 0, 0, 100],
+  life: ["Refresh after · years", 0, 0, 20, true],
+  refresh: ["Refresh overlap · $/node", 0],
+  wipe: ["Sanitize · $/drive", 0],
+  disposal: ["Disposal · $/node", 0],
+  incidents: ["Incidents per year", 0],
+  downtime: ["Hours per incident", 0],
+  impact: ["Business impact · $/hour", 0],
+} satisfies Record<string, Spec>
+export type Key = keyof typeof fields
+export const keys = Object.keys(fields) as Key[]
+export const groups: [string, Key[]][] = [
+  [
+    "Workload and placement",
+    [
+      "iops",
+      "block",
+      "writes",
+      "reserve",
+      "latency",
+      "daily",
+      "parity",
+      "rackLimit",
+      "powerLimit",
+      "reduction",
+      "utilization",
+    ],
+  ],
+  ["Purchases and finance", ["batch", "lead", "discount", "residual", "trend"]],
+  [
+    "Install and migrate",
+    [
+      "install",
+      "freight",
+      "tax",
+      "migration",
+      "labor",
+      "transfer",
+      "overlap",
+      "dual",
+      "spares",
+    ],
+  ],
+  [
+    "Operate and renew",
+    ["escalator", "renewal", "minimum", "oncall", "staffing"],
+  ],
+  ["Refresh and retire", ["life", "refresh", "wipe", "disposal"]],
+  ["Outage exposure", ["incidents", "downtime", "impact"]],
+]
+export const flags = {
+  upfront: "Purchase full capacity in year one",
+  nodes: "Place shards on separate nodes",
+  site: "Use first design’s facility and Internet rates for all",
+  bundled: "Electricity included in colocation",
+  covered: "Support covers replacement media",
+  flat: "One Internet contract for the whole site",
+  excludeCache: "Exclude cache from capacity licenses",
+  risk: "Include expected outage cost in gross TCO",
+}
+export type Flag = keyof typeof flags
+export type Settings = Record<Key, number> &
+  Record<Flag, boolean> & { curve: number[] }
+export type Evidence = { source: string; date: string; confidence: string }
+export type Design = {
+  id: string
+  name: string
+  model: TcoModel
+  p99: number
+  dwpd: number
+  measuredRead: number
+  evidence: Evidence
+}
+export const dimensions = {
+  media: "First design · capacity media $/TB",
+  license: "First design · license $/raw TB/mo",
+  growth: "Annual growth · %",
+  read: "Peak reads · GB/s",
+  internet: "All designs · Internet $/Gb/s/mo",
+  power: "All designs · electricity $/kWh",
+}
+export type Dimension = keyof typeof dimensions
+export type Study = {
+  first: string
+  second: string
+  dimension: Dimension
+  low: number
+  high: number
+}
+export type Plan = {
+  version: 1
+  settings: Settings
+  designs: Design[]
+  notes: Partial<Record<Key, Evidence>>
+  study: Study
+}
+export function bound(key: Key, value: number) {
+  const [, initial, min = 0, max = 1e10, integer] = fields[key] as Spec
+  return Number.isFinite(value)
+    ? Math.max(min, Math.min(max, integer ? Math.round(value) : value))
+    : initial
+}
+function numberValue(x: unknown) {
+  return typeof x === "number" && Number.isFinite(x)
+    ? Math.min(1e10, Math.max(0, x))
+    : 0
+}
+function clean(x: unknown) {
+  return typeof x === "string" ? x.slice(0, 160).trim() : ""
+}
+function evidence(x?: Partial<Evidence>): Evidence {
+  return {
+    source: clean(x?.source),
+    date: clean(x?.date),
+    confidence: clean(x?.confidence) || "Unverified",
+  }
+}
+export function makeDesign(id: string, name: string, model: TcoModel): Design {
+  return {
+    id,
+    name,
+    model,
+    measuredRead: 0,
+    dwpd: 0,
+    p99: 0,
+    evidence: evidence(),
+  }
+}
+export function defaultPlan(): Plan {
+  const designs = REFERENCE_SCENARIOS.map((s, i) =>
+    makeDesign(
+      s.id,
+      ["TLC flash", "QLC flash", "Nearline HDD", "Hybrid"][i],
+      structuredClone(s.model)
+    )
+  )
+  const settings = { curve: [] } as unknown as Settings
+  for (const key of keys) settings[key] = fields[key][1]
+  for (const key of Object.keys(flags) as Flag[]) settings[key] = false
+  return {
+    version: 1,
+    settings,
+    designs,
+    notes: {},
+    study: {
+      first: designs[1].id,
+      second: designs[2].id,
+      dimension: "read",
+      low: 0,
+      high: 600,
+    },
+  }
+}
+export function parsePlan(input: unknown): Plan {
+  const raw = input as Plan
+  if (
+    raw?.version !== 1 ||
+    !raw.settings ||
+    !Array.isArray(raw.designs) ||
+    !raw.designs.length ||
+    raw.designs.length > 12
+  )
+    throw Error("Invalid plan")
+  const plan = defaultPlan()
+  for (const key of keys) {
+    plan.settings[key] = bound(key, raw.settings[key])
+    if (raw.notes?.[key]) plan.notes[key] = evidence(raw.notes[key])
+  }
+  for (const key of Object.keys(flags) as Flag[])
+    plan.settings[key] = raw.settings[key] === true
+  const curve = raw.settings.curve
+  if (
+    Array.isArray(curve) &&
+    curve.length === plan.settings.years &&
+    curve.every((n) => Number.isFinite(n) && n >= 1 && n <= 1e8)
+  )
+    plan.settings.curve = curve
+  const ids = new Set<string>()
+  plan.designs = raw.designs.map((d) => {
+    const id = clean(d.id)
+    if (
+      !id ||
+      ids.has(id) ||
+      !Array.isArray(d.model?.drives) ||
+      !d.model.server ||
+      !d.model.cluster
+    )
+      throw Error("Invalid design")
+    ids.add(id)
+    return {
+      id,
+      name: clean(d.name) || "Custom design",
+      model: sanitizeModel(d.model),
+      p99: numberValue(d.p99),
+      dwpd: numberValue(d.dwpd),
+      measuredRead: numberValue(d.measuredRead),
+      evidence: evidence(d.evidence),
+    }
+  })
+  const s = raw.study
+  if (s && Object.hasOwn(dimensions, s.dimension))
+    plan.study = {
+      first: clean(s.first),
+      second: clean(s.second),
+      dimension: s.dimension,
+      low: numberValue(s.low),
+      high: numberValue(s.high),
+    }
+  return plan
+}
+export function demandCurve(s: Settings) {
+  return s.curve.length === s.years
+    ? s.curve
+    : Array.from(
+        { length: s.years },
+        (_, i) => s.demand * (1 + s.growth / 100) ** i
+      )
+}
+export function encodePlan(plan: Plan) {
+  return btoa(
+    Array.from(new TextEncoder().encode(JSON.stringify(plan)), (b) =>
+      String.fromCharCode(b)
+    ).join("")
+  )
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "")
+}
+export function decodePlan(data: string) {
+  if (data.length > 2000000) throw Error("Oversized plan")
+  return parsePlan(
+    JSON.parse(
+      new TextDecoder().decode(
+        Uint8Array.from(
+          atob(data.replaceAll("-", "+").replaceAll("_", "/")),
+          (c) => c.charCodeAt(0)
+        )
+      )
+    )
+  )
+}

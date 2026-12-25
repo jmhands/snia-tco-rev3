@@ -255,19 +255,20 @@ export function calculateTco(model: TcoModel): TcoResults {
         : "balanced"
 
   // Performance & efficiency envelope
-  const aggregateMediaReadMBps = driveBreakdown.reduce((total, item) => {
+  // Back-end ceilings exclude cache hits.
+  const aggregateMediaReadMBps = capacityItems.reduce((total, item) => {
     const read =
       item.drive.readMBps ??
       DEFAULT_DRIVE_PERFORMANCE[item.drive.medium].readMBps
     return total + item.totalDrives * positive(read)
   }, 0)
-  const aggregateMediaWriteMBps = driveBreakdown.reduce((total, item) => {
+  const aggregateMediaWriteMBps = capacityItems.reduce((total, item) => {
     const write =
       item.drive.writeMBps ??
       DEFAULT_DRIVE_PERFORMANCE[item.drive.medium].writeMBps
     return total + item.totalDrives * positive(write)
   }, 0)
-  const aggregateRandomIops = driveBreakdown.reduce((total, item) => {
+  const aggregateRandomIops = capacityItems.reduce((total, item) => {
     const iops =
       item.drive.randomIops ??
       DEFAULT_DRIVE_PERFORMANCE[item.drive.medium].randomIops
@@ -530,21 +531,35 @@ export function calculateTco(model: TcoModel): TcoResults {
 export function solveServerCountForTargetTBe(
   model: TcoModel,
   targetEffectiveTB: number
-): { serverCount: number; minimumSwitchCount: number } {
+): { serverCount: number; minimumSwitchCount: number; feasible: boolean } {
   const currentResults = calculateTco(model)
   const effectivePerServer =
     currentResults.effectiveCapacityTB / Math.max(1, model.cluster.serverCount)
 
-  if (effectivePerServer <= 0 || targetEffectiveTB <= 0) {
+  if (
+    effectivePerServer <= 0 ||
+    !Number.isFinite(targetEffectiveTB) ||
+    targetEffectiveTB <= 0
+  ) {
     return {
       serverCount: model.cluster.serverCount,
+      feasible: false,
       minimumSwitchCount: currentResults.minimumSwitchCount,
     }
   }
 
-  const requiredServers = Math.min(
-    512,
-    Math.max(1, Math.ceil(targetEffectiveTB / effectivePerServer))
+  const width =
+    currentResults.protectionDataShards + currentResults.protectionParityShards
+  const placement =
+    model.workload.failureDomain === "server"
+      ? width
+      : Math.ceil(
+          (width * model.cluster.serverCount) /
+            currentResults.capacityDriveCount
+        )
+  const requiredServers = Math.max(
+    placement,
+    Math.ceil(targetEffectiveTB / effectivePerServer - 1e-10)
   )
   const nextModel: TcoModel = {
     ...model,
@@ -555,6 +570,7 @@ export function solveServerCountForTargetTBe(
   return {
     serverCount: requiredServers,
     minimumSwitchCount: nextResults.minimumSwitchCount,
+    feasible: requiredServers <= 512,
   }
 }
 
@@ -563,6 +579,7 @@ export function normalizeModelToTargetTBe(
   targetEffectiveTB: number
 ): TcoModel {
   const solved = solveServerCountForTargetTBe(model, targetEffectiveTB)
+  if (!solved.feasible) return structuredClone(model)
   return {
     ...structuredClone(model),
     cluster: {
@@ -620,7 +637,7 @@ export function calculateSensitivity(model: TcoModel): SensitivityItem[] {
     {
       key: "utilization",
       label: "Capacity utilization",
-      lowValueLabel: "+10% utilization",
+      lowValueLabel: "+20% utilization (capped at 100%)",
       highValueLabel: "-20% utilization",
       apply: (factor) => ({
         ...model,
@@ -671,6 +688,19 @@ export function calculateSensitivity(model: TcoModel): SensitivityItem[] {
         opex: {
           ...model.opex,
           coloPerKwMonth: model.opex.coloPerKwMonth * factor,
+        },
+      }),
+    },
+    {
+      key: "internet",
+      label: "Internet bandwidth rate",
+      lowValueLabel: "-20% Internet rate",
+      highValueLabel: "+20% Internet rate",
+      apply: (factor) => ({
+        ...model,
+        opex: {
+          ...model.opex,
+          internetPerGbpsMonth: model.opex.internetPerGbpsMonth * factor,
         },
       }),
     },
@@ -828,12 +858,12 @@ export function buildMarkdownReport(
   if (comparison) {
     lines.push(
       ``,
-      `## Scenario Comparison vs. ${comparison.scenario.name}${comparison.normalized ? " (Normalized to Equal TBe)" : ""}`,
+      `## Scenario Comparison vs. ${comparison.scenario.name}${comparison.normalized ? " (Sized to demand)" : ""}`,
       ``,
       `| Metric | Active Model | ${comparison.scenario.name} |`,
       `| --- | ---: | ---: |`,
       `| Total TCO | ${formatCurrency(results.tco)} | ${formatCurrency(comparison.results.tco)} |`,
-      `| Cost / TBe / Month | ${formatCurrency(results.tcoPerEffectiveTBMonth, 2)} | ${formatCurrency(comparison.results.tcoPerEffectiveTBMonth, 2)} |`,
+      `| Cost / TBe / Month | ${formatCurrency(results.tcoPerEffectiveTBMonth, 2)} | ${formatCurrency(comparison.normalized ? comparison.results.tco / (results.effectiveCapacityTB * model.workload.termYears * 12) : comparison.results.tcoPerEffectiveTBMonth, 2)} |`,
       `| Utilized Capacity | ${formatEffectiveCapacity(results.effectiveCapacityTB)} | ${formatEffectiveCapacity(comparison.results.effectiveCapacityTB)} |`,
       `| Peak Power | ${results.provisionedPowerKw.toFixed(2)} kW | ${comparison.results.provisionedPowerKw.toFixed(2)} kW |`,
       `| Racks | ${results.rackCount} | ${comparison.results.rackCount} |`

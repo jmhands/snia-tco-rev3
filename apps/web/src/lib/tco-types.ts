@@ -1,6 +1,8 @@
 import type { FailureDomain, ProtectionScheme } from "@/lib/durability"
 
+export type PlannerSection = "compare" | "plan" | "explore" | "audit"
 export type SectionId =
+  | PlannerSection
   | "drive"
   | "server"
   | "cluster"
@@ -152,12 +154,7 @@ export type CostCategory = {
   name: string
   value: number
   key:
-    | "hardware"
-    | "energy"
-    | "facilities"
-    | "network"
-    | "software"
-    | "operations"
+    "hardware" | "energy" | "facilities" | "network" | "software" | "operations"
 }
 
 export type AnnualCost = {
@@ -292,6 +289,26 @@ export const SECTION_META: Record<
   SectionId,
   { label: string; eyebrow: string; description: string }
 > = {
+  compare: {
+    label: "Compare",
+    eyebrow: "Planner",
+    description: "Compare designs against shared demand.",
+  },
+  plan: {
+    label: "Plan inputs",
+    eyebrow: "Planner",
+    description: "Set the workload, constraints and lifecycle costs.",
+  },
+  explore: {
+    label: "Break-even",
+    eyebrow: "Planner",
+    description: "Find when the preferred design changes.",
+  },
+  audit: {
+    label: "Decision report",
+    eyebrow: "Planner",
+    description: "Review, audit and share the decision.",
+  },
   drive: {
     label: "Drive config",
     eyebrow: "01 / Media library",

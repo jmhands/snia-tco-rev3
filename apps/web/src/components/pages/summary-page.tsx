@@ -85,6 +85,7 @@ import {
   formatPower,
   formatThroughput,
   normalizeModelToTargetTBe,
+  solveServerCountForTargetTBe,
   type SavedScenario,
   type SectionId,
   type TcoModel,
@@ -151,7 +152,14 @@ export function SummaryPage({
   onModelChange: (model: TcoModel) => void
   onSectionChange: (section: SectionId) => void
 }) {
-  const [normalizeComparison, setNormalizeComparison] = useState(false)
+  const [requested, setNormalizeComparison] = useState(false)
+  const canSize =
+    comparisonScenario &&
+    solveServerCountForTargetTBe(
+      comparisonScenario.model,
+      results.effectiveCapacityTB
+    ).feasible
+  const normalizeComparison = Boolean(requested && canSize)
   const termMonths = model.workload.termYears * 12
 
   const comparisonModel = useMemo(() => {
@@ -160,10 +168,21 @@ export function SummaryPage({
       return comparisonScenario.model
     }
     return normalizeModelToTargetTBe(
-      comparisonScenario.model,
+      {
+        ...comparisonScenario.model,
+        workload: {
+          ...comparisonScenario.model.workload,
+          termYears: model.workload.termYears,
+        },
+      },
       results.effectiveCapacityTB
     )
-  }, [comparisonScenario, normalizeComparison, results.effectiveCapacityTB])
+  }, [
+    comparisonScenario,
+    normalizeComparison,
+    results.effectiveCapacityTB,
+    model.workload.termYears,
+  ])
 
   const comparisonResults = useMemo(
     () => (comparisonModel ? calculateTco(comparisonModel) : null),
@@ -216,7 +235,7 @@ export function SummaryPage({
     model.cluster.switchCount < results.minimumSwitchCount
   const hasComparisonTermMismatch = Boolean(
     comparisonModel &&
-      comparisonModel.workload.termYears !== model.workload.termYears
+    comparisonModel.workload.termYears !== model.workload.termYears
   )
 
   const tcoMixData = results.categories.map((category) => ({
@@ -264,12 +283,13 @@ export function SummaryPage({
   const tcoDelta = comparisonResults
     ? formatDeltaPercent(results.tco, comparisonResults.tco, true)
     : null
+  const comparisonUnit = comparisonResults
+    ? normalizeComparison
+      ? comparisonResults.tco / (results.effectiveCapacityTB * termMonths)
+      : comparisonResults.tcoPerEffectiveTBMonth
+    : 0
   const unitCostDelta = comparisonResults
-    ? formatDeltaPercent(
-        results.tcoPerEffectiveTBMonth,
-        comparisonResults.tcoPerEffectiveTBMonth,
-        true
-      )
+    ? formatDeltaPercent(results.tcoPerEffectiveTBMonth, comparisonUnit, true)
     : null
   const capacityDelta = comparisonResults
     ? formatDeltaPercent(
@@ -332,19 +352,21 @@ export function SummaryPage({
             ) : null}
           </div>
           <div className="flex flex-col gap-3">
-            <h1 className="max-w-3xl font-heading text-3xl font-semibold tracking-tight text-balance sm:text-5xl">
-              See the economics behind every effective terabyte.
+            <h1 className="max-w-3xl font-heading text-3xl font-semibold tracking-tight text-balance sm:text-3xl">
+              Fixed configuration
             </h1>
             <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-              A transparent storage TCO model spanning NVMe and HDD media, node
-              design, cluster fabric, workload efficiency, performance envelope,
-              software, and operations.
+              Review the editor model at its configured size. Add this design in
+              Plan inputs to test growth and lifecycle costs.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <Button onClick={() => onSectionChange("drive")}>
               Tune the model
               <ArrowRightIcon data-icon="inline-end" />
+            </Button>
+            <Button variant="outline" onClick={() => onSectionChange("plan")}>
+              Plan inputs
             </Button>
             {onSaveScenario ? (
               <Button variant="outline" onClick={() => onSaveScenario()}>
@@ -588,7 +610,7 @@ export function SummaryPage({
             <CardDescription>
               {comparisonScenario.description}
               {normalizeComparison
-                ? ` · Scaled to ${comparisonModel.cluster.serverCount} nodes to match active utilized TBe.`
+                ? ` · Scaled to ${comparisonModel.cluster.serverCount} nodes for the active term. Capacity above demand: ${formatEffectiveCapacity(Math.max(0, comparisonResults.effectiveCapacityTB - results.effectiveCapacityTB))}. Unit costs use the active demand.`
                 : ""}
             </CardDescription>
             <CardAction>
@@ -596,13 +618,16 @@ export function SummaryPage({
                 <Button
                   size="sm"
                   variant={normalizeComparison ? "default" : "outline"}
+                  disabled={!canSize}
                   onClick={() => setNormalizeComparison((prev) => !prev)}
-                  title="Auto-scale comparison baseline server count to match the active model's effective capacity"
+                  title="Auto-scale comparison baseline server count to meet the active demand"
                 >
                   <ScaleIcon data-icon="inline-start" />
                   {normalizeComparison
-                    ? "Normalized to equal TBe"
-                    : "Normalize to equal TBe"}
+                    ? "Sized to demand"
+                    : canSize
+                      ? "Size to demand"
+                      : "Cannot size to demand"}
                 </Button>
                 {onLoadScenario ? (
                   <Button
@@ -682,15 +707,14 @@ export function SummaryPage({
                       ]
                     : []),
                   {
-                    label: "Cost / effective TB / month",
+                    label: normalizeComparison
+                      ? "Cost / demanded TBe / month"
+                      : "Cost / effective TB / month",
                     current: formatCurrency(results.tcoPerEffectiveTBMonth, 2),
-                    base: formatCurrency(
-                      comparisonResults.tcoPerEffectiveTBMonth,
-                      2
-                    ),
+                    base: formatCurrency(comparisonUnit, 2),
                     delta: formatDeltaPercent(
                       results.tcoPerEffectiveTBMonth,
-                      comparisonResults.tcoPerEffectiveTBMonth,
+                      comparisonUnit,
                       true
                     ),
                   },
@@ -810,7 +834,7 @@ export function SummaryPage({
         <CardHeader>
           <CardTitle>Performance & efficiency envelope</CardTitle>
           <CardDescription>
-            Compare flash vs. HDD throughput, IOPS density, and power efficiency
+            Compare capacity-tier throughput, IOPS density, and power efficiency
             alongside $/TBe/month economics.
           </CardDescription>
           <CardAction>
@@ -1093,7 +1117,8 @@ export function SummaryPage({
             </CardTitle>
             <CardDescription>
               Change in $/TBe/month when each assumption shifts ±20% around the
-              current baseline ({formatCurrency(results.tcoPerEffectiveTBMonth, 2)}
+              current baseline (
+              {formatCurrency(results.tcoPerEffectiveTBMonth, 2)}
               /TBe/mo), ranked by largest impact.
             </CardDescription>
             <CardAction>

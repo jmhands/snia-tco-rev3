@@ -62,6 +62,7 @@ export function SiteHeader({
   onSaveScenario,
   onDeleteScenario,
   onCompareScenario,
+  planning,
   onShareLink,
   onExport,
   onExportJson,
@@ -76,6 +77,7 @@ export function SiteHeader({
   onSaveScenario: (customName?: string) => void
   onDeleteScenario: (id: string) => void
   onCompareScenario: (id: string | null) => void
+  planning: boolean
   onShareLink: () => void
   onExport: () => void
   onExportJson: () => void
@@ -100,7 +102,7 @@ export function SiteHeader({
 
   return (
     <header className="sticky top-0 z-20 flex h-(--header-height) shrink-0 items-center border-b bg-background/85 backdrop-blur-xl transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-(--header-height) print:hidden">
-      <div className="flex w-full items-center gap-2 px-4 lg:px-6">
+      <div className="flex w-full items-center gap-1 px-2 sm:gap-2 sm:px-4 lg:px-6">
         <SidebarTrigger className="-ml-1" />
         <Separator
           orientation="vertical"
@@ -109,7 +111,7 @@ export function SiteHeader({
         <Breadcrumb className="min-w-0">
           <BreadcrumbList className="flex-nowrap">
             <BreadcrumbItem className="hidden sm:inline-flex">
-              TCO model
+              {planning ? "Planner" : "Editor"}
             </BreadcrumbItem>
             <BreadcrumbSeparator className="hidden sm:list-item" />
             <BreadcrumbItem className="min-w-0">
@@ -120,8 +122,8 @@ export function SiteHeader({
           </BreadcrumbList>
         </Breadcrumb>
 
-        <div className="ml-auto flex items-center gap-1.5">
-          {activeComparison ? (
+        <div className="ml-auto flex items-center gap-0 sm:gap-1.5">
+          {activeComparison && !planning ? (
             <Badge
               variant="secondary"
               className="hidden gap-1 font-mono text-[0.625rem] xl:inline-flex"
@@ -132,7 +134,7 @@ export function SiteHeader({
           ) : (
             <Badge
               variant="outline"
-              className="hidden gap-1 font-mono tracking-wide md:inline-flex"
+              className="hidden gap-1 font-mono tracking-wide lg:inline-flex"
             >
               <SparklesIcon data-icon="inline-start" />
               LIVE RECALC
@@ -140,22 +142,22 @@ export function SiteHeader({
           )}
 
           <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-            <SheetTrigger render={<Button variant="outline" size="sm" />}>
+            <SheetTrigger
+              aria-label="Scenarios"
+              render={<Button variant="outline" size="sm" />}
+            >
               <FolderKanbanIcon data-icon="inline-start" />
               <span className="hidden md:inline">Scenarios</span>
               <Badge variant="secondary" className="ml-0.5 px-1.5 font-mono">
                 {scenarios.length}
               </Badge>
             </SheetTrigger>
-            <SheetContent
-              side="right"
-              className="w-full gap-0 sm:max-w-md"
-            >
+            <SheetContent side="right" className="w-full gap-0 sm:max-w-md">
               <SheetHeader className="border-b">
                 <SheetTitle>Scenario Manager</SheetTitle>
                 <SheetDescription>
-                  Save your active configuration, load reference NVMe / HDD
-                  presets, or pin a baseline for side-by-side comparison.
+                  Save or load the fixed editor configuration. Add it to the
+                  planner from Plan inputs.
                 </SheetDescription>
               </SheetHeader>
 
@@ -239,9 +241,10 @@ export function SiteHeader({
                         <Button
                           size="sm"
                           variant={isComparing ? "secondary" : "ghost"}
-                          onClick={() =>
+                          onClick={() => {
                             onCompareScenario(isComparing ? null : scenario.id)
-                          }
+                            setSheetOpen(false)
+                          }}
                         >
                           {isComparing ? (
                             <>
@@ -291,19 +294,32 @@ export function SiteHeader({
             variant="ghost"
             size="sm"
             onClick={onShareLink}
-            title="Copy shareable scenario link"
+            title={
+              planning
+                ? "Share all plan inputs and designs"
+                : "Copy shareable scenario link"
+            }
+            aria-label="Share"
           >
             <LinkIcon data-icon="inline-start" />
             <span className="hidden xl:inline">Share</span>
           </Button>
 
-          <Button variant="ghost" size="sm" onClick={onReset}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onReset}
+            aria-label={planning ? "Reset plan" : "Reset model"}
+          >
             <RotateCcwIcon data-icon="inline-start" />
             <span className="hidden lg:inline">Reset</span>
           </Button>
 
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button size="sm" />}>
+            <DropdownMenuTrigger
+              aria-label="Export"
+              render={<Button size="sm" />}
+            >
               <DownloadIcon data-icon="inline-start" />
               <span className="hidden sm:inline">Export</span>
               <ChevronDownIcon data-icon="inline-end" />
@@ -313,15 +329,15 @@ export function SiteHeader({
                 <DropdownMenuLabel>Scenario & ledger I/O</DropdownMenuLabel>
                 <DropdownMenuItem onClick={onExport}>
                   <FileSpreadsheetIcon />
-                  Export summary CSV
+                  {planning ? "Export plan ledger CSV" : "Export summary CSV"}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={onExportJson}>
                   <FileJsonIcon />
-                  Export scenario JSON
+                  {planning ? "Export plan JSON" : "Export scenario JSON"}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
                   <UploadIcon />
-                  Import scenario JSON…
+                  Import plan or scenario…
                 </DropdownMenuItem>
               </DropdownMenuGroup>
             </DropdownMenuContent>

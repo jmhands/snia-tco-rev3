@@ -8,6 +8,7 @@
     "lint": "turbo lint",
     "format": "turbo format",
     "test": "bun test",
+    "verify": "bun run typecheck && bun run lint && bun test && bun run build",
     "typecheck": "turbo typecheck"
   },
   "devDependencies": {

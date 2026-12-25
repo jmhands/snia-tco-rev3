@@ -1,6 +1,10 @@
 import type { ComponentType } from "react"
 import {
   BoxesIcon,
+  SlidersHorizontal,
+  GitCompareArrows,
+  ChartSpline,
+  FileChartColumn,
   ChartNoAxesCombinedIcon,
   CircuitBoardIcon,
   DatabaseIcon,
@@ -49,7 +53,7 @@ const economicsItems: NavigationItem[] = [
   { id: "software", label: "Software & license", icon: CircuitBoardIcon },
   { id: "workload", label: "Workload & reduction", icon: Layers3Icon },
   { id: "opex", label: "OpEx config", icon: ReceiptTextIcon },
-  { id: "summary", label: "TCO summary", icon: ChartNoAxesCombinedIcon },
+  { id: "summary", label: "Fixed TCO", icon: ChartNoAxesCombinedIcon },
 ]
 
 function NavigationGroup({
@@ -125,8 +129,8 @@ export function AppSidebar({
             <SidebarMenuButton
               size="lg"
               tooltip="SNIA TCO Lab"
-              isActive={activeSection === "summary"}
-              onClick={() => changeSection("summary")}
+              isActive={activeSection === "compare"}
+              onClick={() => changeSection("compare")}
               className="h-14 group-data-[collapsible=icon]:h-8"
             >
               <span className="relative flex h-11 w-full min-w-0 items-center overflow-hidden rounded-md bg-sidebar-primary-foreground px-3 shadow-sm ring-1 ring-sidebar-border group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-1!">
@@ -160,7 +164,19 @@ export function AppSidebar({
 
       <SidebarContent>
         <NavigationGroup
-          label="Build"
+          label="Storage planner"
+          items={[
+            { id: "compare", label: "Compare designs", icon: GitCompareArrows },
+            { id: "plan", label: "Plan inputs", icon: SlidersHorizontal },
+            { id: "explore", label: "Break-even", icon: ChartSpline },
+            { id: "audit", label: "Decision report", icon: FileChartColumn },
+          ]}
+          activeSection={activeSection}
+          summaryValue={tcoResults.tcoPerEffectiveTBMonth}
+          onSectionChange={changeSection}
+        />
+        <NavigationGroup
+          label="Design editor"
           items={buildItems}
           activeSection={activeSection}
           summaryValue={tcoResults.tcoPerEffectiveTBMonth}
@@ -187,7 +203,7 @@ export function AppSidebar({
               <BoxesIcon />
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="flex items-center gap-2 font-medium">
-                  Live model
+                  Editor model
                   <Badge variant="secondary">Synced</Badge>
                 </span>
                 <span className="truncate font-mono text-[0.625rem] text-sidebar-foreground/60">

@@ -24,7 +24,9 @@ const positive = (value: number, fallback = 0) =>
   Number.isFinite(value) ? Math.max(value, fallback) : fallback
 
 const finiteOr = (value: unknown, fallback: number) =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback
+  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e12
+    ? value
+    : fallback
 
 export function sanitizeModel(input: unknown): TcoModel {
   const base = structuredClone(DEFAULT_MODEL)
@@ -179,7 +181,9 @@ export function sanitizeModel(input: unknown): TcoModel {
           : base.server.cpuModel,
       sockets: Math.max(
         1,
-        Math.round(positive(finiteOr(rawServer.sockets, base.server.sockets), 1))
+        Math.round(
+          positive(finiteOr(rawServer.sockets, base.server.sockets), 1)
+        )
       ),
       coresPerSocket: Math.max(
         1,
@@ -255,9 +259,12 @@ export function sanitizeModel(input: unknown): TcoModel {
       switchCount: Math.max(
         1,
         Math.round(
-          positive(
-            finiteOr(rawCluster.switchCount, base.cluster.switchCount),
-            1
+          Math.min(
+            4096,
+            positive(
+              finiteOr(rawCluster.switchCount, base.cluster.switchCount),
+              1
+            )
           )
         )
       ),
@@ -312,7 +319,13 @@ export function sanitizeModel(input: unknown): TcoModel {
       termYears: Math.max(
         1,
         Math.round(
-          positive(finiteOr(rawWorkload.termYears, base.workload.termYears), 1)
+          Math.min(
+            100,
+            positive(
+              finiteOr(rawWorkload.termYears, base.workload.termYears),
+              1
+            )
+          )
         )
       ),
       protectionScheme,
@@ -433,10 +446,7 @@ export function encodeModelToUrlParam(model: TcoModel): string {
   for (const byte of bytes) {
     binary += String.fromCharCode(byte)
   }
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "")
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
 export function decodeModelFromUrlParam(encoded: string): TcoModel | null {

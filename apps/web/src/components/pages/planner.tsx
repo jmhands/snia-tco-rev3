@@ -1,0 +1,1388 @@
+import { useMemo, useState } from "react"
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  FileText,
+  Printer,
+  SlidersHorizontal,
+  TrendingUp,
+  ChartSpline,
+  Plus,
+  CircleAlert,
+  CheckCircle2,
+  ChevronRight,
+} from "lucide-react"
+import { toast } from "@workspace/ui/components/sonner"
+import { Button } from "@workspace/ui/components/button"
+import {
+  formatCurrency as usd,
+  formatCompactCurrency as short,
+  formatEffectiveCapacity as capacity,
+  formatIops,
+  formatDriveCapacity,
+  type TcoModel,
+  type SectionId,
+  type PlannerSection,
+  type SavedScenario,
+} from "@/lib/tco-model"
+import { getProtectionLayout } from "@/lib/durability"
+import {
+  fields,
+  bound,
+  groups,
+  flags,
+  keys,
+  demandCurve,
+  dimensions,
+  makeDesign,
+  type Design,
+  type Evidence,
+  type Flag,
+  type Key,
+  type Plan,
+  type Dimension,
+} from "@/lib/planning"
+import { lines, lineNames, resolvedModel, type Result } from "@/lib/lifecycle"
+import {
+  decisionText,
+  risks,
+  stress,
+  stressSummary,
+  explore,
+  studyPair,
+  report,
+} from "@/lib/decision"
+import "./planner.css"
+
+type Props = {
+  section: PlannerSection
+  plan: Plan
+  onPlan: (p: Plan) => void
+  navigate: (s: SectionId) => void
+  results: Result[]
+  editor: TcoModel
+  saved: SavedScenario[]
+  edit: (d: Design) => void
+}
+type Inputs = Pick<Props, "plan" | "onPlan">
+const pretty = (v: number) =>
+  v.toLocaleString("en-US", { maximumFractionDigits: 3 })
+function Numeric({
+  label,
+  value,
+  onChange,
+  min = 0,
+  max = 1e10,
+  disabled = false,
+}: {
+  label: string
+  value: number
+  onChange: (n: number) => void
+  min?: number
+  max?: number
+  disabled?: boolean
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <label>
+      {label}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step="any"
+        disabled={disabled}
+        value={draft ?? value}
+        onChange={(e) => {
+          const v = e.target.value
+          setDraft(v)
+          if (v !== "" && +v >= min && +v <= max) onChange(+v)
+        }}
+        onBlur={() => {
+          if (draft !== null && draft !== "" && Number.isFinite(+draft))
+            onChange(Math.min(max, Math.max(min, +draft)))
+          setDraft(null)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur()
+        }}
+      />
+    </label>
+  )
+}
+function InputSet({ plan, onPlan, names }: { names: Key[] } & Inputs) {
+  const s = plan.settings
+  return (
+    <>
+      {names.map((k) => {
+        const [label, , min, max] = fields[k] as [
+          string,
+          number,
+          number?,
+          number?,
+        ]
+        return (
+          <Numeric
+            key={k}
+            label={label}
+            min={min}
+            max={max}
+            value={s[k]}
+            disabled={!!s.curve.length && (k === "growth" || k === "demand")}
+            onChange={(n) =>
+              onPlan({
+                ...plan,
+                settings: {
+                  ...s,
+                  [k]: bound(k, n),
+                  curve:
+                    k === "years" && s.years !== bound(k, n) ? [] : s.curve,
+                },
+              })
+            }
+          />
+        )
+      })}
+    </>
+  )
+}
+function Basics({ plan, onPlan }: Inputs) {
+  const s = plan.settings
+  return (
+    <div className="inputs basics">
+      <InputSet
+        plan={plan}
+        onPlan={onPlan}
+        names={["demand", "growth", "years", "read"]}
+      />
+      <label>
+        Purchase timing
+        <select
+          value={Number(s.upfront)}
+          onChange={(e) =>
+            onPlan({
+              ...plan,
+              settings: { ...s, upfront: e.target.value === "1" },
+            })
+          }
+        >
+          <option value={0}>Add each year</option>
+          <option value={1}>All upfront</option>
+        </select>
+      </label>
+    </div>
+  )
+}
+function EvidenceInputs({
+  item,
+  change,
+}: {
+  item?: Evidence
+  change: (e: Evidence) => void
+}) {
+  const v = item ?? { source: "", date: "", confidence: "Unverified" }
+  return (
+    <div className="inputs">
+      <label>
+        Source or quote reference
+        <input
+          value={v.source}
+          maxLength={160}
+          placeholder="Source / quote ID"
+          onChange={(e) => change({ ...v, source: e.target.value })}
+        />
+      </label>
+      <label>
+        As of
+        <input
+          type="date"
+          value={v.date}
+          onChange={(e) => change({ ...v, date: e.target.value })}
+        />
+      </label>
+      <label>
+        Confidence
+        <select
+          value={v.confidence}
+          onChange={(e) => change({ ...v, confidence: e.target.value })}
+        >
+          {["Unverified", "Estimate", "Quoted", "Measured", "Confirmed"].map(
+            (c) => (
+              <option key={c}>{c}</option>
+            )
+          )}
+        </select>
+      </label>
+    </div>
+  )
+}
+function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
+  const [note, setNote] = useState<Key>("demand")
+  const [source, setSource] = useState("")
+  const [mediaOnly, setMediaOnly] = useState(false)
+  const s = plan.settings
+  const selected = saved.find((v) => v.id === source)
+  const model = selected?.model ?? editor
+  const template = plan.designs[0].model
+  const mediaDrive = model.drives.find((d) =>
+    model.server.driveAllocations.some(
+      (a) => a.driveId === d.id && a.role !== "cache"
+    )
+  )
+  const add = () => {
+    const copy = structuredClone(mediaOnly ? template : model)
+    if (mediaOnly && mediaDrive) {
+      const id = crypto.randomUUID()
+      copy.drives.push({ ...mediaDrive, id })
+      copy.server.driveAllocations = copy.server.driveAllocations.map((a) =>
+        a.role === "cache" ? a : { ...a, driveId: id }
+      )
+    }
+    const name = mediaOnly
+      ? "Media · " + mediaDrive?.name
+      : selected?.name || model.server.name
+    onPlan({
+      ...plan,
+      designs: [...plan.designs, makeDesign(crypto.randomUUID(), name, copy)],
+    })
+  }
+  const patch = (d: Design) =>
+    onPlan({
+      ...plan,
+      designs: plan.designs.map((v) => (d.id === v.id ? d : v)),
+    })
+  const toggle = (k: Flag) =>
+    onPlan({ ...plan, settings: { ...s, [k]: !s[k] } })
+  return (
+    <>
+      <section className="panel inset">
+        <h2>Demand and growth</h2>
+        <Basics plan={plan} onPlan={onPlan} />
+        <label className="tick">
+          <input
+            type="checkbox"
+            checked={!!s.curve.length}
+            onChange={() =>
+              onPlan({
+                ...plan,
+                settings: {
+                  ...s,
+                  curve: s.curve.length
+                    ? []
+                    : demandCurve(s).map((n) => Math.min(1e8, +n.toFixed(5))),
+                },
+              })
+            }
+          />
+          Enter demand by year
+        </label>
+        {s.curve.length > 0 && (
+          <>
+            <p>
+              Changing the term clears the custom curve. Installed nodes stay in
+              service if demand falls.
+            </p>
+            <div className="inputs">
+              {s.curve.map((n, i) => (
+                <Numeric
+                  label={"Year " + (i + 1) + " · TBe"}
+                  key={i}
+                  value={n}
+                  min={1}
+                  max={1e8}
+                  onChange={(v) =>
+                    onPlan({
+                      ...plan,
+                      settings: {
+                        ...s,
+                        curve: s.curve.map((prev, j) => (i === j ? v : prev)),
+                      },
+                    })
+                  }
+                />
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+      <section className="panel inset">
+        <h2>Designs in this plan</h2>
+        <p>
+          Each design is a snapshot. Open a copy in the editor, then add or
+          replace it here. Measurements apply per node. Zero means unknown.
+        </p>
+        <div className="actions">
+          <label>
+            Import from
+            <select value={source} onChange={(e) => setSource(e.target.value)}>
+              <option value="">Current editor model</option>
+              {saved.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            disabled={plan.designs.length >= 12 || (mediaOnly && !mediaDrive)}
+            onClick={add}
+          >
+            <Plus />
+            Add design
+          </Button>
+        </div>
+        <label className="tick">
+          <input
+            type="checkbox"
+            checked={mediaOnly}
+            onChange={() => setMediaOnly(!mediaOnly)}
+          />
+          Media-only comparison · use {mediaDrive?.name || "a capacity drive"}{" "}
+          in {plan.designs[0].name}
+        </label>
+        {mediaOnly && (
+          <p>
+            New design uses this drive in every capacity bay. Other assumptions
+            stay fixed. Verify physical interface and bay compatibility.
+          </p>
+        )}
+        {plan.designs.map((d) => (
+          <details key={d.id}>
+            <summary>
+              {d.name || "Unnamed design"} · {d.model.server.name}
+            </summary>
+            <div className="inputs">
+              <label>
+                Design name
+                <input
+                  maxLength={80}
+                  value={d.name}
+                  onChange={(e) => patch({ ...d, name: e.target.value })}
+                  onBlur={() => {
+                    if (!d.name.trim()) patch({ ...d, name: "Custom design" })
+                  }}
+                />
+              </label>
+              <Numeric
+                label="Measured p99 · ms"
+                value={d.p99}
+                onChange={(p99) => patch({ ...d, p99 })}
+              />
+              <Numeric
+                label="Capacity SSD · DWPD"
+                value={d.dwpd}
+                onChange={(dwpd) => patch({ ...d, dwpd })}
+              />
+              <Numeric
+                label="Measured reads · GB/s"
+                value={d.measuredRead}
+                onChange={(measuredRead) => patch({ ...d, measuredRead })}
+              />
+            </div>
+            <EvidenceInputs
+              item={d.evidence}
+              change={(evidence) => patch({ ...d, evidence })}
+            />
+            <div className="actions">
+              <Button variant="outline" onClick={() => edit(d)}>
+                Edit a copy
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  patch(makeDesign(d.id, d.name, structuredClone(model)))
+                  toast.success("Design replaced, measurements cleared", {
+                    action: { label: "Undo", onClick: () => onPlan(plan) },
+                  })
+                }}
+              >
+                Replace from {selected ? "saved model" : "editor"}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={plan.designs.length === 1}
+                onClick={() => {
+                  onPlan({
+                    ...plan,
+                    designs: plan.designs.filter((v) => v !== d),
+                  })
+                  toast.info("Design removed", {
+                    action: { label: "Undo", onClick: () => onPlan(plan) },
+                  })
+                }}
+              >
+                Remove
+              </Button>
+            </div>
+          </details>
+        ))}
+      </section>
+      <section className="panel inset">
+        <h2>Constraints and lifecycle</h2>
+        <p>
+          Zero disables an optional constraint or charge. Reduction and fill
+          default to each design. The plan sets the term, discount rate and
+          resale for all designs.
+        </p>
+        {groups.map(([name, names], i) => (
+          <details key={name} open={i === 0}>
+            <summary>{name}</summary>
+            <div className="inputs">
+              <InputSet plan={plan} onPlan={onPlan} names={names} />
+            </div>
+            {i === 0 && (
+              <p>
+                Sequential reads and mixed random I/O are separate targets.
+                Capacity-tier ceilings exclude cache hits. Rebuild reserve
+                reduces available throughput and IOPS. A p99 target requires a
+                measurement.
+              </p>
+            )}
+            {i === 1 && (
+              <p>
+                Lead time shifts order dates. Equipment is paid for when
+                installed. Price changes apply to later purchases.
+              </p>
+            )}
+            {i === 2 && (
+              <p>
+                Labor rate also applies to on-call hours. Spares are held
+                outside the active pool.
+              </p>
+            )}
+            {i === 4 && (
+              <p>
+                Retirement charges apply to each refresh and to the final fleet
+                at exit.
+              </p>
+            )}
+            {i === 5 && (
+              <p>
+                Use your own incident frequency, including any correlated
+                events. Exposure stays separate unless enabled.
+              </p>
+            )}
+            {(
+              [
+                ["nodes", "site"],
+                [],
+                [],
+                ["bundled", "covered", "flat", "excludeCache"],
+                [],
+                ["risk"],
+              ] as Flag[][]
+            )[i].map((k) => (
+              <label key={k} className="tick">
+                <input
+                  type="checkbox"
+                  checked={s[k]}
+                  onChange={() => toggle(k)}
+                />
+                {flags[k]}
+              </label>
+            ))}
+          </details>
+        ))}
+      </section>
+      <section className="panel inset">
+        <h2>Assumption sources</h2>
+        <p>
+          Record decisions here, including confirmed zero costs. Plan links
+          contain all inputs and notes.
+        </p>
+        <label>
+          Assumption
+          <select value={note} onChange={(e) => setNote(e.target.value as Key)}>
+            {keys.map((k) => (
+              <option key={k} value={k}>
+                {fields[k][0]} · {s[k]} {plan.notes[k]?.source ? "✓" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <EvidenceInputs
+          item={plan.notes[note]}
+          change={(v) =>
+            onPlan({ ...plan, notes: { ...plan.notes, [note]: v } })
+          }
+        />
+      </section>
+    </>
+  )
+}
+
+function Schedule({ r }: { r: Result }) {
+  if (r.reason) return <p role="status">{r.reason}</p>
+  const first = r.years[0]
+  return (
+    <section className="panel inset">
+      <div className="split">
+        <h2>{r.design.name} · annual plan</h2>
+        <span className="muted">
+          {first.read.toFixed(1)} GB/s read ceiling · {formatIops(first.iops)}{" "}
+          in year one
+        </span>
+      </div>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Year</th>
+              {r.years.map((y) => (
+                <th key={y.year}>{y.year}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {(
+              [
+                "demand",
+                "capacity",
+                "nodes",
+                "added",
+                "refreshed",
+                "racks",
+                "kw",
+                "gross",
+              ] as const
+            ).map((k, i) => (
+              <tr key={k}>
+                <th>
+                  {
+                    [
+                      "Demand · TBe",
+                      "Sized · TBe",
+                      "Nodes",
+                      "New nodes",
+                      "Refreshes",
+                      "Racks",
+                      "Peak kW",
+                      "Gross spend",
+                    ][i]
+                  }
+                </th>
+                {r.years.map((y) => (
+                  <td key={y.year}>
+                    {k === "gross" ? short(y.gross) : pretty(y[k])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="split fine">
+        <span>
+          Per sized TBe / mo <b>{usd(r.sizedUnit, 2)}</b>
+        </span>
+        <span>
+          Net after resale <b>{short(r.net)}</b>
+        </span>
+        <span>
+          NPV <b>{short(r.npv)}</b>
+        </span>
+      </div>
+    </section>
+  )
+}
+function Comparison({ plan, onPlan, results, navigate }: Props) {
+  const [selected, setSelected] = useState("")
+  const chosen =
+    results.find((r) => r.design.id === selected && !r.reason) ?? results[0]
+  const max = Math.max(1, ...results.map((r) => r.gross))
+  const curve = demandCurve(plan.settings)
+  return (
+    <>
+      <section className="panel inset">
+        <div className="split">
+          <h2>Shared workload</h2>
+          <Button size="sm" variant="outline" onClick={() => navigate("plan")}>
+            <SlidersHorizontal />
+            All inputs
+          </Button>
+        </div>
+        <Basics plan={plan} onPlan={onPlan} />
+        <div className="fine">
+          <TrendingUp size={15} />
+          <span>
+            {" "}
+            {plan.settings.curve.length ? "Custom curve · " : ""}
+            {capacity(curve[0])} in year 1 → {capacity(curve.at(-1)!)} in year{" "}
+            {curve.length} · {pretty(plan.settings.iops)} random IOPS
+          </span>
+        </div>
+      </section>
+      <section className="panel rankings">
+        <div className="split heading">
+          <h2>Cost per demanded TBe / month</h2>
+          <div className="legend">
+            {["Acquisition", "Software", "Operations"].map((v, i) => (
+              <span key={v}>
+                <i className={"part" + i} />
+                {v}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="rank columns">
+          <span>Design</span>
+          <span className="bar">Gross cost mix</span>
+          <span>Final capacity</span>
+          <span>Gross TCO</span>
+          <span>$/TBe/mo</span>
+        </div>
+        {results.map((r) => {
+          const d = r.design
+          const last = r.years.at(-1)
+          const media = d.model.server.driveAllocations
+            .filter((a) => a.role !== "cache")
+            .map((a) => d.model.drives.find((v) => v.id === a.driveId))
+            .filter((v) => !!v)
+          const gap = results[0].gross
+            ? (r.gross / results[0].gross - 1) * 100
+            : 0
+          return (
+            <button
+              key={d.id}
+              className="rank choice"
+              aria-pressed={r === chosen}
+              onClick={() => (r.reason ? navigate("plan") : setSelected(d.id))}
+            >
+              <span className="design">
+                <b>{d.name}</b>
+                <small>
+                  {media
+                    .map(
+                      (v) => formatDriveCapacity(v.capacityTB) + " " + v.medium
+                    )
+                    .join(" + ") || "No capacity"}
+                  {d.model.server.driveAllocations.some(
+                    (a) => a.role === "cache"
+                  )
+                    ? " + cache"
+                    : ""}
+                </small>
+              </span>
+              {last ? (
+                <>
+                  <span className="bar">
+                    <span className="segments">
+                      {r.parts.map((v, i) => (
+                        <i
+                          className={"part" + i}
+                          key={i}
+                          style={{ width: (v / max) * 100 + "%" }}
+                        />
+                      ))}
+                    </span>
+                  </span>
+                  <span className="sized">
+                    {capacity(last.capacity)}
+                    <small>
+                      +
+                      {Math.max(
+                        0,
+                        (last.capacity / last.demand - 1) * 100
+                      ).toFixed(1)}
+                      % vs need
+                    </small>
+                  </span>
+                  <span>
+                    {short(r.gross)}
+                    <small>
+                      {last.nodes} {last.nodes === 1 ? "node" : "nodes"} ·{" "}
+                      {last.racks} {last.racks === 1 ? "rack" : "racks"}
+                    </small>
+                  </span>
+                  <span>
+                    <b className="price">{usd(r.unit, 2)}</b>
+                    {r.gross - results[0].gross < 0.005 ? (
+                      <small className="best">
+                        <Check size={12} />
+                        Lowest cost
+                      </small>
+                    ) : (
+                      <small>
+                        {gap
+                          ? "+" + gap.toFixed(1) + "%"
+                          : short(r.gross) + " more"}
+                      </small>
+                    )}
+                  </span>
+                </>
+              ) : (
+                <span className="excluded">
+                  <CircleAlert size={15} />
+                  Excluded · {r.reason} <ChevronRight size={14} />
+                </span>
+              )}
+            </button>
+          )
+        })}
+        <div className="foot" aria-live="polite">
+          {decisionText(results)}{" "}
+          <button onClick={() => navigate("explore")}>
+            Find break-even <ArrowRight size={14} />
+          </button>
+        </div>
+      </section>
+      {!chosen.reason && <Schedule r={chosen} />}
+      <section className="panel inset">
+        <h2>What differs between designs</h2>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                {[
+                  "Design",
+                  "Layout",
+                  "Reduction",
+                  "Fill",
+                  "$/raw TB/mo",
+                  "$/kWh",
+                  "Read source",
+                ].map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {results.map(({ design: d }) => {
+                const m = resolvedModel(d, plan.settings, plan.designs[0].model)
+                const w = m.workload
+                const layout = getProtectionLayout(
+                  w.protectionScheme,
+                  w.dataShards,
+                  w.parityShards
+                )
+                return (
+                  <tr key={d.id}>
+                    <th>{d.name}</th>
+                    <td>{layout.label}</td>
+                    <td>{w.dataReductionRatio}×</td>
+                    <td>{w.capacityUtilizationPercent}%</td>
+                    <td>{usd(m.software.monthlyPerRawTB, 3)}</td>
+                    <td>{usd(m.opex.electricityPerKwh, 4)}</td>
+                    <td>{d.measuredRead ? "Measured" : "Theoretical"}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Gross cost uses the same demand each year across designs. Spare
+          capacity earns no credit. Check quoted prices and workload
+          measurements before purchase.
+        </p>
+      </section>
+    </>
+  )
+}
+
+type Sweep = ReturnType<typeof explore>
+function Crossings({ study }: { study: Sweep }) {
+  if (!study)
+    return (
+      <p>Choose two designs and a valid range. Growth is limited to 200%.</p>
+    )
+  const { a, b, samples, crossings } = study
+  const valid = samples.filter((x) => !x.reason)
+  if (!valid.length)
+    return <p>No jointly feasible sample. {samples[0].reason}</p>
+  return (
+    <>
+      {crossings.length ? (
+        crossings.map(({ before, after }) => (
+          <div className="crossing" key={after.x}>
+            <b>Near {pretty(after.x)}</b> ·{" "}
+            {before.winner === "a" ? a.name : b.name} →{" "}
+            {after.winner === "tie"
+              ? "tie"
+              : after.winner === "a"
+                ? a.name
+                : b.name}
+            <small>
+              Final nodes · {a.name} {before.nodes[0]} → {after.nodes[0]} /{" "}
+              {b.name} {before.nodes[1]} → {after.nodes[1]}
+            </small>
+          </div>
+        ))
+      ) : (
+        <p>No cost crossover found at the tested points.</p>
+      )}
+      <p>
+        {a.name} ranges from {short(Math.min(...valid.map((v) => v.left)))} to{" "}
+        {short(Math.max(...valid.map((v) => v.left)))}. {b.name} ranges from{" "}
+        {short(Math.min(...valid.map((v) => v.right)))} to{" "}
+        {short(Math.max(...valid.map((v) => v.right)))}. {valid.length} of 101
+        samples meet both designs’ constraints.
+      </p>
+    </>
+  )
+}
+function Stress({ plan, onPlan }: Inputs) {
+  const { stats, misses } = useMemo(() => stress(plan), [plan])
+  return (
+    <section className="panel inset">
+      <h2>How stable is the ranking?</h2>
+      <p>
+        Test all 16 high and low combinations of media prices, monthly raw
+        capacity licenses, electricity and data reduction (minimum 1×). Each
+        change applies across all designs. Ties count for both.
+      </p>
+      <Numeric
+        label="Stress range · ±%"
+        min={0}
+        max={90}
+        value={plan.settings.spread}
+        onChange={(spread) =>
+          onPlan({ ...plan, settings: { ...plan.settings, spread } })
+        }
+      />
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Design</th>
+              <th>Low $/TBe/mo</th>
+              <th>High $/TBe/mo</th>
+              <th>Eligible</th>
+              <th>Lowest cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            {stats.map((v, i) => (
+              <tr key={plan.designs[i].id}>
+                <th>{v.name}</th>
+                <td>{v.eligible ? usd(v.low, 2) : "—"}</td>
+                <td>{v.eligible ? usd(v.high, 2) : "—"}</td>
+                <td>{v.eligible}/16</td>
+                <td>{v.wins}/16</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>
+        {misses} cases with no eligible design. Counts describe the tested
+        combinations only.
+      </p>
+    </section>
+  )
+}
+function Explorer({ plan, onPlan, study }: Inputs & { study: Sweep }) {
+  const s = plan.study
+  const { a, b } = studyPair(plan)
+  const [index, setIndex] = useState(50)
+  const patch = (next: Partial<typeof s>) =>
+    onPlan({
+      ...plan,
+      study: { ...s, first: a.id, second: b?.id ?? "", ...next },
+    })
+  const options = plan.designs.map((d) => (
+    <option key={d.id} value={d.id}>
+      {d.name}
+    </option>
+  ))
+  const point = study?.samples[index]
+  const max = Math.max(
+    1,
+    ...(study?.samples.map((v) => (v.reason ? 0 : Math.max(v.left, v.right))) ??
+      [])
+  )
+  return (
+    <>
+      <section className="panel inset">
+        <h2>Test a range</h2>
+        <div className="inputs">
+          <label>
+            First design
+            <select
+              value={a.id}
+              onChange={(e) =>
+                patch({
+                  first: e.target.value,
+                  second: e.target.value === b?.id ? a.id : b?.id,
+                })
+              }
+            >
+              {options}
+            </select>
+          </label>
+          <label>
+            Second design
+            <select
+              value={b?.id ?? ""}
+              onChange={(e) =>
+                patch({
+                  second: e.target.value,
+                  first: e.target.value === a.id ? b?.id : a.id,
+                })
+              }
+            >
+              {options}
+            </select>
+          </label>
+          <label>
+            Variable
+            <select
+              value={s.dimension}
+              onChange={(e) => {
+                const dimension = e.target.value as Dimension
+                patch({
+                  dimension,
+                  low: 0,
+                  high: {
+                    read: 600,
+                    growth: 50,
+                    license: 10,
+                    power: 1,
+                    internet: 300,
+                    media: 500,
+                  }[dimension],
+                })
+              }}
+            >
+              {Object.entries(dimensions).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="inputs">
+          <Numeric
+            label="Low"
+            value={s.low}
+            onChange={(low) => patch({ low })}
+          />
+          <Numeric
+            label="High"
+            value={s.high}
+            onChange={(high) => patch({ high })}
+          />
+        </div>
+        <p>
+          Each point resizes both designs. Growth tests replace any custom
+          demand curve. Ranges describe the tested assumptions.
+        </p>
+      </section>
+      <section className="panel inset">
+        <h2>{dimensions[s.dimension]}</h2>
+        {study && point && (
+          <>
+            <div className="legend">
+              <span>
+                <i className="part0" />
+                {a.name} · solid
+              </span>
+              <span>
+                <i className="part1" />
+                {b?.name} · dashed
+              </span>
+            </div>
+            <div className="plot">
+              <div className="scale">
+                {[1, 0.75, 0.5, 0.25, 0].map((v) => (
+                  <span key={v}>{short(max * v)}</span>
+                ))}
+              </div>
+              <svg
+                viewBox="0 0 1000 230"
+                preserveAspectRatio="none"
+                role="img"
+                aria-label="Gross cost by test point. Inspect values with the slider."
+              >
+                {[0, 0.25, 0.5, 0.75, 1].map((v) => (
+                  <line
+                    key={v}
+                    x1={0}
+                    x2={1000}
+                    y1={v * 230}
+                    y2={v * 230}
+                    stroke="var(--border)"
+                  />
+                ))}
+                {(["left", "right"] as const).map((k, i) => (
+                  <path
+                    key={k}
+                    d={study.samples
+                      .map((v, j) =>
+                        v.reason
+                          ? ""
+                          : (j === 0 || study.samples[j - 1].reason
+                              ? "M" + j * 10 + " "
+                              : ["read", "growth"].includes(s.dimension)
+                                ? "H" + j * 10 + "V"
+                                : "L" + j * 10 + " ") +
+                            230 * (1 - v[k] / max)
+                      )
+                      .join(" ")}
+                    fill="none"
+                    stroke={i ? "var(--sw)" : "var(--hw)"}
+                    strokeWidth="3"
+                    strokeDasharray={i ? "7 4" : undefined}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                <line
+                  x1={index * 10}
+                  x2={index * 10}
+                  y1={0}
+                  y2={230}
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeDasharray="3 4"
+                />
+              </svg>
+              <input
+                aria-label="Inspect test point"
+                type="range"
+                min={0}
+                max={100}
+                value={index}
+                onChange={(e) => setIndex(+e.target.value)}
+              />
+              <div className="split">
+                <span>{pretty(s.low)}</span>
+                <b>{pretty(point.x)}</b>
+                <span>{pretty(s.high)}</span>
+              </div>
+            </div>
+            <div className="fine" aria-live="polite">
+              {point.reason
+                ? "Excluded · " + point.reason
+                : a.name +
+                  " " +
+                  usd(point.left) +
+                  "  /  " +
+                  b?.name +
+                  " " +
+                  usd(point.right) +
+                  "  ·  difference " +
+                  usd(Math.abs(point.delta))}
+            </div>
+          </>
+        )}
+        <Crossings study={study} />
+        <p>
+          101 evenly spaced tests with refinement around detected changes.
+          Discrete orders can reverse the ranking without equal prices. Narrow
+          the range to inspect small intervals.
+        </p>
+      </section>
+      <Stress plan={plan} onPlan={onPlan} />
+    </>
+  )
+}
+function Audit({
+  plan,
+  results,
+  study,
+}: {
+  plan: Plan
+  results: Result[]
+  study: Sweep
+}) {
+  const [first, second] = results.filter((r) => !r.reason)
+  const curve = demandCurve(plan.settings)
+  return (
+    <>
+      <section className="panel inset executive">
+        <h2>{decisionText(results)}</h2>
+        <p>
+          SNIA Storage TCO Lab · Plan v1 · USD · {curve.length} years ·{" "}
+          {capacity(curve[0])} → {capacity(curve.at(-1)!)} ·{" "}
+          {plan.settings.read} GB/s · {plan.settings.discount}% discount rate
+        </p>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                {[
+                  "Design",
+                  "Gross TCO",
+                  "Net",
+                  "NPV",
+                  "$/TBe/mo",
+                  "Nodes by year",
+                ].map((v) => (
+                  <th key={v}>{v}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {results.map((r) => (
+                <tr key={r.design.id}>
+                  <th>{r.design.name}</th>
+                  {r.reason ? (
+                    <td colSpan={5}>Excluded · {r.reason}</td>
+                  ) : (
+                    <>
+                      <td>{usd(r.gross)}</td>
+                      <td>{usd(r.net)}</td>
+                      <td>{usd(r.npv)}</td>
+                      <td>{usd(r.unit, 2)}</td>
+                      <td>{r.years.map((y) => y.nodes).join(" → ")}</td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {first && second && (
+          <>
+            <h3>
+              Cost difference · {first.design.name} versus {second.design.name}
+            </h3>
+            <p>
+              {["Acquisition", "Software", "Operations"]
+                .map(
+                  (label, i) =>
+                    label + " " + usd(first.parts[i] - second.parts[i])
+                )
+                .join("  ·  ")}
+            </p>
+          </>
+        )}
+        {study && (
+          <>
+            <h3>
+              {study.a.name} vs {study.b.name} ·{" "}
+              {dimensions[plan.study.dimension]} ({plan.study.low}–
+              {plan.study.high})
+            </h3>
+            <Crossings study={study} />
+          </>
+        )}
+        <p>{stressSummary(plan)}</p>
+        <h3>Before approval</h3>
+        {risks(plan, results).map((v) => (
+          <p key={v}>• {v}</p>
+        ))}
+        <p>
+          Annual outage exposure ·{" "}
+          {usd(
+            plan.settings.incidents *
+              plan.settings.downtime *
+              plan.settings.impact
+          )}{" "}
+          · {plan.settings.risk ? "included" : "separate"}. Rankings use gross
+          cost per demanded TBe-month. Export JSON for reproducible assumptions.
+        </p>
+        <div className="actions print:hidden">
+          <Button onClick={() => window.print()}>
+            <Printer />
+            Print / PDF
+          </Button>
+          <Button
+            variant="outline"
+            onClick={async () => {
+              const md = report(plan, results, study)
+              try {
+                await navigator.clipboard.writeText(md)
+                toast.success("Report copied")
+              } catch {
+                window.prompt("Copy report", md)
+              }
+            }}
+          >
+            <Copy />
+            Copy Markdown
+          </Button>
+        </div>
+      </section>
+      <details className="panel inset print:hidden">
+        <summary>Evidence and review status</summary>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Design or input</th>
+                <th>Source</th>
+                <th>Date</th>
+                <th>Confidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {plan.designs.map((v) => (
+                <tr key={v.id}>
+                  <th>{v.name}</th>
+                  <td>{v.evidence.source || "Missing"}</td>
+                  <td>{v.evidence.date || "—"}</td>
+                  <td>{v.evidence.confidence}</td>
+                </tr>
+              ))}
+              {keys.map((k) => (
+                <tr key={k}>
+                  <th>
+                    {fields[k][0]} · {plan.settings[k]}
+                  </th>
+                  <td>{plan.notes[k]?.source || "Missing"}</td>
+                  <td>{plan.notes[k]?.date || "—"}</td>
+                  <td>{plan.notes[k]?.confidence || "Unverified"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <div className="print:hidden">
+        <h2>Audit the numbers</h2>
+        <p>
+          Orders are relative to launch month zero. Negative dates indicate
+          pre-launch orders. CSV includes the detailed ledger and source notes.
+        </p>
+      </div>
+      {results
+        .filter((r) => !r.reason)
+        .map((r) => (
+          <details className="panel inset print:hidden" key={r.design.id}>
+            <summary>
+              {r.design.name} · {usd(r.gross)}
+            </summary>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Line item</th>
+                    {r.years.map((y) => (
+                      <th key={y.year}>Year {y.year}</th>
+                    ))}
+                    <th>Term</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th>Order month</th>
+                    {r.years.map((y) => (
+                      <td key={y.year}>
+                        {y.added + y.refreshed ? y.orderMonth : "—"}
+                      </td>
+                    ))}
+                    <td />
+                  </tr>
+                  <tr>
+                    <th>Constraint</th>
+                    {r.years.map((y) => (
+                      <td key={y.year}>{y.limit}</td>
+                    ))}
+                    <td />
+                  </tr>
+                  {lines.map((k) => (
+                    <tr key={k}>
+                      <th>{lineNames[k]}</th>
+                      {r.years.map((y) => (
+                        <td key={y.year}>{usd(y.ledger[k], 2)}</td>
+                      ))}
+                      <td>{usd(r.total[k], 2)}</td>
+                    </tr>
+                  ))}
+                  {(["gross", "credit", "pv"] as const).map((k) => (
+                    <tr key={k}>
+                      <th>
+                        {
+                          {
+                            gross: "Gross",
+                            credit: "Resale credit",
+                            pv: "Discounted net",
+                          }[k]
+                        }
+                      </th>
+                      {r.years.map((y) => (
+                        <td key={y.year}>{usd(y[k], 2)}</td>
+                      ))}
+                      <td>
+                        {usd(
+                          r.years.reduce((v, y) => v + y[k], 0),
+                          2
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        ))}
+    </>
+  )
+}
+export function Planner(props: Props) {
+  const { section, plan, navigate, results } = props
+  const study = useMemo(
+    () => (section === "explore" || section === "audit" ? explore(plan) : null),
+    [plan, section]
+  )
+  return (
+    <div className="planner">
+      <div className="split">
+        <div>
+          <div className="eyebrow">
+            <CheckCircle2 size={13} />
+            Storage TCO Lab · {plan.designs.length} designs
+          </div>
+          <h1>
+            {
+              {
+                compare: "Compare storage designs",
+                plan: "Plan inputs",
+                explore: "Break-even explorer",
+                audit: "Decision report",
+              }[section]
+            }
+          </h1>
+        </div>
+        <div className="actions hidden-mobile print:hidden">
+          {section === "compare" ? (
+            <Button variant="outline" onClick={() => navigate("audit")}>
+              <FileText />
+              Decision report
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={() => navigate("compare")}>
+              Compare designs
+              <ArrowRight />
+            </Button>
+          )}
+        </div>
+      </div>
+      <nav className="mobiletabs print:hidden">
+        {(["compare", "plan", "explore", "audit"] as const).map((id, i) => (
+          <button
+            key={id}
+            aria-current={id === section ? "page" : undefined}
+            onClick={() => navigate(id)}
+          >
+            {["Compare", "Inputs", "Break-even", "Report"][i]}
+          </button>
+        ))}
+      </nav>
+      {section === "compare" ? (
+        <Comparison {...props} />
+      ) : section === "plan" ? (
+        <Configuration {...props} />
+      ) : section === "explore" ? (
+        <Explorer {...props} study={study} />
+      ) : (
+        <Audit plan={plan} results={results} study={study} />
+      )}
+      {section === "plan" && (
+        <div className="actions">
+          <Button onClick={() => navigate("compare")}>
+            Compare designs
+            <ArrowRight />
+          </Button>
+          <Button variant="outline" onClick={() => navigate("explore")}>
+            <ChartSpline />
+            Break-even
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -123,6 +123,7 @@ export function ClusterPage({
 
   const applyTargetCapacity = (targetTBe: number) => {
     const solved = solveServerCountForTargetTBe(model, targetTBe)
+    if (!solved.feasible) return
     updateCluster({
       serverCount: solved.serverCount,
       switchCount: Math.max(
@@ -219,8 +220,12 @@ export function ClusterPage({
                     <TargetIcon className="size-4 text-primary" />
                     Size cluster for target effective capacity (Goal Seek)
                   </div>
-                  <Badge variant="outline" className="font-mono text-[0.625rem]">
-                    Current: {formatEffectiveCapacity(results.effectiveCapacityTB)}
+                  <Badge
+                    variant="outline"
+                    className="font-mono text-[0.625rem]"
+                  >
+                    Current:{" "}
+                    {formatEffectiveCapacity(results.effectiveCapacityTB)}
                   </Badge>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -241,16 +246,20 @@ export function ClusterPage({
                   </span>
                   <Button
                     size="sm"
-                    disabled={!previewGoalSeek || results.effectiveCapacityTB <= 0}
+                    disabled={!previewGoalSeek?.feasible}
                     onClick={() => {
                       if (parsedTargetTBe > 0) {
                         applyTargetCapacity(parsedTargetTBe)
                       }
                     }}
                   >
-                    {previewGoalSeek && results.effectiveCapacityTB > 0
+                    {previewGoalSeek?.feasible
                       ? `Size to ${previewGoalSeek.serverCount} nodes`
-                      : "Enter target TBe"}
+                      : previewGoalSeek
+                        ? results.effectiveCapacityTB > 0
+                          ? "Exceeds 512 nodes"
+                          : "No usable capacity"
+                        : "Enter target TBe"}
                   </Button>
                   <div className="ml-auto flex flex-wrap gap-1.5">
                     {[
@@ -263,7 +272,10 @@ export function ClusterPage({
                         key={quick.label}
                         size="sm"
                         variant="outline"
-                        disabled={results.effectiveCapacityTB <= 0}
+                        disabled={
+                          !solveServerCountForTargetTBe(model, quick.tb)
+                            .feasible
+                        }
                         onClick={() => {
                           setTargetCapacityInput(String(quick.tb))
                           applyTargetCapacity(quick.tb)
@@ -515,9 +527,7 @@ export function ClusterPage({
                       <ToggleGroup
                         value={[String(switchSpeedGbps)]}
                         onValueChange={(values) => {
-                          const nextSpeed = Number(
-                            values[0]
-                          ) as SwitchSpeedGbps
+                          const nextSpeed = Number(values[0]) as SwitchSpeedGbps
                           if (nextSpeed === 400 || nextSpeed === 800) {
                             updateCluster({ switchSpeedGbps: nextSpeed })
                           }
@@ -537,9 +547,7 @@ export function ClusterPage({
                       <ToggleGroup
                         value={[String(switchPortsPerSwitch)]}
                         onValueChange={(values) => {
-                          const nextPorts = Number(
-                            values[0]
-                          ) as SwitchPortCount
+                          const nextPorts = Number(values[0]) as SwitchPortCount
                           if (nextPorts === 32 || nextPorts === 64) {
                             updateCluster({ switchPorts: nextPorts })
                           }
@@ -574,7 +582,9 @@ export function ClusterPage({
                     min={0}
                     max={2500}
                     step={0.25}
-                    formatValue={(value) => `${formatCurrency(value, 2)} / port`}
+                    formatValue={(value) =>
+                      `${formatCurrency(value, 2)} / port`
+                    }
                     onChange={(switchCostPerPort) =>
                       updateCluster({ switchCostPerPort })
                     }

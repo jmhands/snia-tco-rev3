@@ -3,6 +3,16 @@ import * as React from "react"
 import { SidebarInset, SidebarProvider } from "@workspace/ui/components/sidebar"
 import { Toaster, toast } from "@workspace/ui/components/sonner"
 
+import { Planner } from "@/components/pages/planner"
+import {
+  defaultPlan,
+  parsePlan,
+  encodePlan,
+  decodePlan,
+  type Plan,
+} from "@/lib/planning"
+import { compare } from "@/lib/lifecycle"
+import { planCsv } from "@/lib/decision"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ModelPages } from "@/components/model-pages"
 import { SiteHeader } from "@/components/site-header"
@@ -19,10 +29,44 @@ import {
   sanitizeModel,
   type SavedScenario,
   type SectionId,
+  type PlannerSection,
   type TcoModel,
 } from "@/lib/tco-model"
 
-const STORAGE_KEY = "snia-tco-model-v20"
+const urlAtStart = new URL(location.href)
+const sharedPlan = urlAtStart.hash.split("?plan=")[1]
+const sharedModel = urlAtStart.searchParams.get("s")
+const copyId =
+  sharedPlan || sharedModel
+    ? crypto.randomUUID()
+    : urlAtStart.searchParams.get("copy")
+const storage = () => (copyId ? sessionStorage : localStorage)
+const STORAGE_KEY = "snia-tco-model-v20" + (copyId ? ":" + copyId : "")
+const PLAN_KEY = "snia-planner-v1" + (copyId ? ":" + copyId : "")
+function planningSection(id: SectionId): id is PlannerSection {
+  return id === "compare" || id === "plan" || id === "explore" || id === "audit"
+}
+function download(content: string, type: string, name: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }))
+  const link = document.createElement("a")
+  link.href = url
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(url)
+}
+function loadPlan() {
+  try {
+    if (sharedPlan) return decodePlan(sharedPlan)
+    const input = storage().getItem(PLAN_KEY)
+    if (input) return parsePlan(JSON.parse(input))
+  } catch {
+    setTimeout(
+      () => toast.error("Plan unreadable. Showing reference designs."),
+      0
+    )
+  }
+  return defaultPlan()
+}
 const SCENARIOS_STORAGE_KEY = "snia-tco-saved-scenarios-v1"
 
 const VALID_SECTIONS = new Set<SectionId>(
@@ -34,10 +78,12 @@ function cloneDefaultModel() {
 }
 
 function getSectionFromHash(): SectionId {
-  const rawHash = window.location.hash.replace(/^#/, "")
+  const rawHash = window.location.hash.slice(1).split("?")[0]
   return VALID_SECTIONS.has(rawHash as SectionId)
     ? (rawHash as SectionId)
-    : "summary"
+    : sharedModel
+      ? "summary"
+      : "compare"
 }
 
 function loadInitialModel(): TcoModel {
@@ -51,7 +97,7 @@ function loadInitialModel(): TcoModel {
       }
     }
 
-    const storedModel = localStorage.getItem(STORAGE_KEY)
+    const storedModel = storage().getItem(STORAGE_KEY)
     return storedModel
       ? sanitizeModel(JSON.parse(storedModel))
       : cloneDefaultModel()
@@ -102,6 +148,9 @@ export function App() {
   const [activeSection, setActiveSectionState] =
     React.useState<SectionId>(getSectionFromHash)
   const [model, setModel] = React.useState<TcoModel>(loadInitialModel)
+  const [plan, setPlan] = React.useState<Plan>(loadPlan)
+  const planning = planningSection(activeSection)
+  const plans = React.useMemo(() => compare(plan), [plan])
   const [customScenarios, setCustomScenarios] =
     React.useState<SavedScenario[]>(loadSavedScenarios)
   const [comparisonScenarioId, setComparisonScenarioId] = React.useState<
@@ -129,6 +178,10 @@ export function App() {
 
   React.useEffect(() => {
     const handleHashChange = () => {
+      if (location.hash.includes("?plan=")) {
+        location.reload()
+        return
+      }
       setActiveSectionState(getSectionFromHash())
     }
     window.addEventListener("hashchange", handleHashChange)
@@ -140,11 +193,37 @@ export function App() {
   }, [])
 
   React.useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(model))
+    try {
+      storage().setItem(STORAGE_KEY, JSON.stringify(model))
+    } catch {
+      toast.error("Browser storage full. Export a copy.")
+    }
+    if (copyId) {
+      const url = new URL(location.href)
+      url.searchParams.delete("s")
+      url.searchParams.set("copy", copyId)
+      url.hash = url.hash.split("?")[0] || (sharedModel ? "summary" : "compare")
+      history.replaceState(null, "", url)
+    }
   }, [model])
 
   React.useEffect(() => {
-    localStorage.setItem(SCENARIOS_STORAGE_KEY, JSON.stringify(customScenarios))
+    try {
+      storage().setItem(PLAN_KEY, JSON.stringify(plan))
+    } catch {
+      toast.error("Cannot save plan. Export JSON to keep your edits.")
+    }
+  }, [plan])
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(
+        SCENARIOS_STORAGE_KEY,
+        JSON.stringify(customScenarios)
+      )
+    } catch {
+      toast.error("Cannot save scenarios")
+    }
   }, [customScenarios])
 
   React.useEffect(() => {
@@ -226,21 +305,28 @@ export function App() {
   )
 
   const handleShareLink = React.useCallback(() => {
-    const encoded = encodeModelToUrlParam(model)
+    const encoded = planning ? encodePlan(plan) : encodeModelToUrlParam(model)
     const url = new URL(window.location.href)
-    url.searchParams.set("s", encoded)
-    url.hash = activeSection
-    window.history.replaceState(null, "", url.toString())
+    url.search = ""
+    if (!planning) url.searchParams.set("s", encoded)
+    url.hash = planning ? activeSection + "?plan=" + encoded : activeSection
+    if (url.href.length > 64000) {
+      toast.info("Large plan. Share the exported JSON file instead.")
+      return
+    }
+    const fallback = () => window.prompt("Copy link", url.toString())
 
     if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(url.toString()).then(
-        () => toast.success("Shareable scenario URL copied to clipboard"),
-        () => toast.info("Scenario encoded in browser address bar")
-      )
+      navigator.clipboard
+        .writeText(url.toString())
+        .then(
+          () => toast.success("Shareable scenario URL copied to clipboard"),
+          fallback
+        )
     } else {
-      toast.info("Scenario encoded in browser address bar")
+      fallback()
     }
-  }, [activeSection, model])
+  }, [activeSection, model, planning, plan])
 
   const handleExportJson = React.useCallback(() => {
     const payload = JSON.stringify(model, null, 2)
@@ -264,6 +350,16 @@ export function App() {
       reader.onload = () => {
         try {
           const parsed = JSON.parse(String(reader.result))
+          if (parsed?.version !== undefined) {
+            setPlan(parsePlan(parsed))
+            setActiveSection("compare")
+            toast.success("Imported plan", {
+              action: { label: "Undo", onClick: () => setPlan(plan) },
+            })
+            return
+          }
+          if (!Array.isArray(parsed?.drives) || !parsed.server) throw Error()
+          setActiveSection("summary")
           const sanitized = sanitizeModel(parsed)
           const previousModel = structuredClone(model)
           setModel(sanitized)
@@ -279,7 +375,7 @@ export function App() {
       }
       reader.readAsText(file)
     },
-    [model]
+    [model, plan, setActiveSection]
   )
 
   const exportSummary = React.useCallback(() => {
@@ -350,13 +446,22 @@ export function App() {
       ["HDD raw capacity (TB)", results.hddRawCapacityTB],
       ["Cache / metadata raw capacity (TB)", results.cacheRawCapacityTB],
       ["Negotiated host NIC speed (Gbps)", results.negotiatedNicSpeedGbps],
-      ["Effective cluster read bandwidth (GB/s)", results.effectiveClusterBandwidthGBps],
+      [
+        "Effective cluster read bandwidth (GB/s)",
+        results.effectiveClusterBandwidthGBps,
+      ],
       ["Aggregate media read bandwidth (GB/s)", results.aggregateMediaReadGBps],
-      ["Aggregate media write bandwidth (GB/s)", results.aggregateMediaWriteGBps],
+      [
+        "Aggregate media write bandwidth (GB/s)",
+        results.aggregateMediaWriteGBps,
+      ],
       ["Cluster random IOPS", results.aggregateRandomIops],
       ["Random IOPS per effective TB", results.iopsPerEffectiveTB],
       ["Watts per effective TB", results.wattsPerEffectiveTB],
-      ["Max IT power per rack ceiling (kW)", model.cluster.maxPowerKwPerRack ?? 0],
+      [
+        "Max IT power per rack ceiling (kW)",
+        model.cluster.maxPowerKwPerRack ?? 0,
+      ],
       ["Rack limiting factor", results.rackLimitingFactor],
       ["Weighted drive AFR (%)", results.weightedAfrPercent],
       ["Deployment term (years)", model.workload.termYears],
@@ -462,30 +567,96 @@ export function App() {
           scenarios={allScenarios}
           comparisonScenarioId={comparisonScenarioId}
           defaultScenarioName={defaultScenarioName}
-          onLoadScenario={handleLoadScenario}
+          planning={planning}
+          onLoadScenario={(scenario) => {
+            handleLoadScenario(scenario)
+            if (planning) setActiveSection("summary")
+          }}
           onSaveScenario={handleSaveScenario}
           onDeleteScenario={handleDeleteScenario}
-          onCompareScenario={setComparisonScenarioId}
+          onCompareScenario={(id) => {
+            setComparisonScenarioId(id)
+            if (id) setActiveSection("summary")
+          }}
           onShareLink={handleShareLink}
-          onExport={exportSummary}
-          onExportJson={handleExportJson}
+          onExport={
+            planning
+              ? () =>
+                  download(
+                    planCsv(plan, plans),
+                    "text/csv;charset=utf-8",
+                    "storage-plan.csv"
+                  )
+              : exportSummary
+          }
+          onExportJson={
+            planning
+              ? () =>
+                  download(
+                    JSON.stringify(plan, null, 2),
+                    "application/json",
+                    "storage-plan.json"
+                  )
+              : handleExportJson
+          }
           onImportJson={handleImportJson}
-          onReset={resetModel}
+          onReset={
+            planning
+              ? () => {
+                  setPlan(defaultPlan())
+                  toast.success("Plan reset", {
+                    action: { label: "Undo", onClick: () => setPlan(plan) },
+                  })
+                }
+              : resetModel
+          }
         />
-        <main className="tco-grid min-w-0 flex-1">
+        <main
+          className={planning ? "min-w-0 flex-1" : "tco-grid min-w-0 flex-1"}
+        >
+          {copyId && (
+            <div className="bg-accent p-2 text-center text-xs print:hidden">
+              Shared copy · Edits stay in this tab. Export JSON to keep them.{" "}
+              <a className="underline" href="/">
+                Return to local draft
+              </a>
+            </div>
+          )}
           <div className="mx-auto w-full max-w-[96rem] p-4 sm:p-6 lg:p-8">
-            <ModelPages
-              activeSection={activeSection}
-              model={model}
-              results={results}
-              scenarios={allScenarios}
-              comparisonScenario={comparisonScenario}
-              onCompareScenario={setComparisonScenarioId}
-              onLoadScenario={handleLoadScenario}
-              onSaveScenario={handleSaveScenario}
-              onModelChange={setModel}
-              onSectionChange={setActiveSection}
-            />
+            {planning ? (
+              <Planner
+                section={activeSection}
+                navigate={setActiveSection}
+                plan={plan}
+                onPlan={setPlan}
+                results={plans}
+                editor={model}
+                saved={customScenarios}
+                edit={(design) => {
+                  handleLoadScenario({
+                    id: design.id,
+                    name: design.name,
+                    model: design.model,
+                    description: "",
+                    updatedAt: "",
+                  })
+                  setActiveSection("drive")
+                }}
+              />
+            ) : (
+              <ModelPages
+                activeSection={activeSection}
+                model={model}
+                results={results}
+                scenarios={allScenarios}
+                comparisonScenario={comparisonScenario}
+                onCompareScenario={setComparisonScenarioId}
+                onLoadScenario={handleLoadScenario}
+                onSaveScenario={handleSaveScenario}
+                onModelChange={setModel}
+                onSectionChange={setActiveSection}
+              />
+            )}
           </div>
         </main>
       </SidebarInset>

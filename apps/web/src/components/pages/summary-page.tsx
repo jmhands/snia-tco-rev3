@@ -352,21 +352,19 @@ export function SummaryPage({
             ) : null}
           </div>
           <div className="flex flex-col gap-3">
-            <h1 className="max-w-3xl font-heading text-3xl font-semibold tracking-tight text-balance sm:text-3xl">
-              Fixed configuration
+            <h1 className="max-w-3xl font-heading text-3xl font-semibold tracking-tight text-balance sm:text-5xl">
+              See the economics behind every effective terabyte.
             </h1>
             <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-              Review the editor model at its configured size. Add this design in
-              Plan inputs to test growth and lifecycle costs.
+              A transparent storage TCO model spanning NVMe and HDD media, node
+              design, cluster fabric, workload efficiency, performance envelope,
+              software, and operations.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <Button onClick={() => onSectionChange("drive")}>
               Tune the model
               <ArrowRightIcon data-icon="inline-end" />
-            </Button>
-            <Button variant="outline" onClick={() => onSectionChange("plan")}>
-              Plan inputs
             </Button>
             {onSaveScenario ? (
               <Button variant="outline" onClick={() => onSaveScenario()}>

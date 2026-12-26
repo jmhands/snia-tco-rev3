@@ -1,3 +1,5 @@
+import { useState } from "react"
+import { lastCapacity, splitCache } from "@/lib/drive-tiers"
 import {
   AlertTriangleIcon,
   ChevronDownIcon,
@@ -112,6 +114,7 @@ export function ServerPage({
   onModelChange: (model: TcoModel) => void
   onSectionChange: (section: SectionId) => void
 }) {
+  const [split, setSplit] = useState<{ id: string; count: string } | null>(null)
   const updateServer = (patch: Partial<TcoModel["server"]>) =>
     onModelChange({ ...model, server: { ...model.server, ...patch } })
 
@@ -127,6 +130,7 @@ export function ServerPage({
   )
 
   const addDriveToServer = (driveId: string) => {
+    setSplit(null)
     const drive = model.drives.find((candidate) => candidate.id === driveId)
     const defaultCount = model.server.driveAllocations.length
       ? 12
@@ -149,6 +153,15 @@ export function ServerPage({
     driveId: string,
     patch: { count?: number; role?: DriveTierRole }
   ) => {
+    if (patch.role === "cache" && lastCapacity(model, driveId)) {
+      const source = driveMix.find((v) => v.drive.id === driveId)!
+      setSplit({
+        id: driveId,
+        count: String(Math.min(2, source.allocation.count - 1)),
+      })
+      return
+    }
+    setSplit(null)
     updateServer({
       driveAllocations: model.server.driveAllocations.map((allocation) =>
         allocation.driveId === driveId
@@ -159,6 +172,8 @@ export function ServerPage({
   }
 
   const removeDriveFromServer = (driveId: string) => {
+    if (lastCapacity(model, driveId)) return
+    setSplit(null)
     updateServer({
       driveAllocations: model.server.driveAllocations.filter(
         (allocation) => allocation.driveId !== driveId
@@ -194,10 +209,9 @@ export function ServerPage({
             <CardHeader>
               <CardTitle>Drive mix & tier roles</CardTitle>
               <CardDescription>
-                Combine NVMe SSD profiles (up to 108 bays/node). Mark hybrid
-                flash tiers as <strong>Cache / Metadata</strong> to exclude them
-                from usable pool capacity while keeping their CapEx, power, and
-                IOPS in TCO.
+                Capacity drives supply usable space and sustained performance.
+                Cache and metadata drives still count toward cost and power.
+                Keep at least one capacity drive per server.
               </CardDescription>
               {availableDrives.length ? (
                 <CardAction>
@@ -221,7 +235,7 @@ export function ServerPage({
                     </EmptyMedia>
                     <EmptyTitle>No drives available</EmptyTitle>
                     <EmptyDescription>
-                      Create one or more NVMe profiles in Drive Config before
+                      Create one or more drive profiles in Drive Config before
                       assembling this server.
                     </EmptyDescription>
                   </EmptyHeader>
@@ -236,6 +250,12 @@ export function ServerPage({
                 <div className="grid gap-4 md:grid-cols-2">
                   {driveMix.map(({ allocation, drive }) => {
                     const unitCost = drive.capacityTB * drive.costPerTB
+                    const last = lastCapacity(model, drive.id)
+                    const quantity = Number(split?.count)
+                    const canSplit =
+                      Number.isInteger(quantity) &&
+                      quantity >= 1 &&
+                      quantity < allocation.count
                     const role: DriveTierRole =
                       allocation.role === "cache" ? "cache" : "capacity"
 
@@ -252,7 +272,12 @@ export function ServerPage({
                               size="icon-sm"
                               variant="ghost"
                               aria-label={`Remove ${drive.name} from server`}
-                              title={`Remove ${drive.name} from server`}
+                              disabled={last}
+                              title={
+                                last
+                                  ? "Assign another capacity drive first"
+                                  : `Remove ${drive.name} from server`
+                              }
                               onClick={() => removeDriveFromServer(drive.id)}
                             >
                               <Trash2Icon data-icon="inline-start" />
@@ -271,7 +296,9 @@ export function ServerPage({
                               `${value} ${value === 1 ? "drive" : "drives"}`
                             }
                             onChange={(count) =>
-                              updateDriveAllocation(drive.id, { count })
+                              updateDriveAllocation(drive.id, {
+                                count: Math.round(count),
+                              })
                             }
                           />
                           <Field>
@@ -299,6 +326,67 @@ export function ServerPage({
                                 Cache / Metadata
                               </ToggleGroupItem>
                             </ToggleGroup>
+                            {last && split?.id === drive.id ? (
+                              <div className="rounded-lg border bg-muted/40 p-3 text-sm">
+                                {allocation.count > 1 ? (
+                                  <>
+                                    <label className="flex items-center justify-between gap-3 font-medium">
+                                      Cache drives per server
+                                      <Input
+                                        className="w-20"
+                                        type="number"
+                                        min={1}
+                                        max={allocation.count - 1}
+                                        step={1}
+                                        value={split.count}
+                                        onChange={(e) =>
+                                          setSplit({
+                                            ...split,
+                                            count: e.target.value,
+                                          })
+                                        }
+                                      />
+                                    </label>
+                                    <p
+                                      className="my-2 text-xs text-muted-foreground"
+                                      role="status"
+                                    >
+                                      {canSplit
+                                        ? `${allocation.count - quantity} capacity + ${quantity} cache · ${allocation.count} drives total. Edit the new cache profile in Drive config.`
+                                        : `Choose 1 to ${allocation.count - 1} cache drives to keep capacity available.`}
+                                    </p>
+                                  </>
+                                ) : (
+                                  <p className="mb-2">
+                                    This is the only capacity drive. Add another
+                                    drive before assigning cache.
+                                  </p>
+                                )}
+                                <div className="flex flex-wrap gap-2">
+                                  {allocation.count > 1 && (
+                                    <Button
+                                      size="sm"
+                                      disabled={!canSplit}
+                                      onClick={() => {
+                                        onModelChange(
+                                          splitCache(model, drive.id, quantity)
+                                        )
+                                        setSplit(null)
+                                      }}
+                                    >
+                                      Split drives
+                                    </Button>
+                                  )}
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setSplit(null)}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : null}
                           </Field>
                         </CardContent>
                         <CardFooter className="flex flex-wrap gap-2 border-t">
@@ -328,7 +416,7 @@ export function ServerPage({
                     </EmptyMedia>
                     <EmptyTitle>No drives in this server</EmptyTitle>
                     <EmptyDescription>
-                      Add a configured NVMe drive type to populate this storage
+                      Add a configured drive type to populate this storage
                       server.
                     </EmptyDescription>
                   </EmptyHeader>

@@ -55,7 +55,7 @@ const economicsItems: NavigationItem[] = [
   { id: "software", label: "Software & license", icon: CircuitBoardIcon },
   { id: "workload", label: "Workload & reduction", icon: Layers3Icon },
   { id: "opex", label: "OpEx config", icon: ReceiptTextIcon },
-  { id: "summary", label: "Fixed TCO", icon: ChartNoAxesCombinedIcon },
+  { id: "summary", label: "TCO summary", icon: ChartNoAxesCombinedIcon },
 ]
 
 function NavigationGroup({
@@ -115,6 +115,7 @@ function NavigationGroup({
 }
 
 export function AppSidebar({
+  planning,
   hddResult,
   activeSection,
   onSectionChange,
@@ -123,6 +124,7 @@ export function AppSidebar({
 }: Omit<React.ComponentProps<typeof Sidebar>, "results"> & {
   activeSection: SectionId
   onSectionChange: (section: SectionId) => void
+  planning: boolean
   hddResult?: Result
   tcoResults: TcoResults
 }) {
@@ -132,18 +134,22 @@ export function AppSidebar({
     ? last
       ? hddResult.unit
       : undefined
-    : tcoResults.tcoPerEffectiveTBMonth
-  const name = hddResult?.design.name ?? "Editor model"
+    : tcoResults.capacityDriveCount
+      ? tcoResults.tcoPerEffectiveTBMonth
+      : undefined
+  const name = hddResult?.design.name ?? "Calculator"
   const racks = last?.racks ?? tcoResults.rackCount
   const detail =
-    hdd && !last
-      ? "Check constraints"
-      : formatEffectiveCapacity(
-          last?.capacity ?? tcoResults.effectiveCapacityTB
-        ) +
-        " · " +
-        racks +
-        (racks === 1 ? " rack" : " racks")
+    !hdd && !tcoResults.capacityDriveCount
+      ? "Choose capacity drives"
+      : hdd && !last
+        ? "Check constraints"
+        : formatEffectiveCapacity(
+            last?.capacity ?? tcoResults.effectiveCapacityTB
+          ) +
+          " · " +
+          racks +
+          (racks === 1 ? " rack" : " racks")
   const { isMobile, setOpenMobile } = useSidebar()
   const changeSection = (section: SectionId) => {
     onSectionChange(section)
@@ -160,8 +166,8 @@ export function AppSidebar({
             <SidebarMenuButton
               size="lg"
               tooltip="SNIA TCO Lab"
-              isActive={activeSection === "compare"}
-              onClick={() => changeSection("compare")}
+              isActive={activeSection === (planning ? "compare" : "summary")}
+              onClick={() => changeSection(planning ? "compare" : "summary")}
               className="h-14 group-data-[collapsible=icon]:h-8"
             >
               <span className="relative flex h-11 w-full min-w-0 items-center overflow-hidden rounded-md bg-sidebar-primary-foreground px-3 shadow-sm ring-1 ring-sidebar-border group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-1!">
@@ -194,30 +200,38 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
+        {planning && (
+          <NavigationGroup
+            label={hdd ? "HDD · JBOD planner" : "SSD · NVMe planner"}
+            items={[
+              {
+                id: "compare",
+                label: "Compare designs",
+                icon: GitCompareArrows,
+              },
+              {
+                id: "plan",
+                label: hdd ? "Shelves & hosts" : "Plan inputs",
+                icon: SlidersHorizontal,
+              },
+              { id: "explore", label: "Break-even", icon: ChartSpline },
+              { id: "audit", label: "Decision report", icon: FileChartColumn },
+            ]}
+            activeSection={activeSection}
+            onSectionChange={changeSection}
+          />
+        )}
         <NavigationGroup
-          label={hdd ? "HDD · JBOD planner" : "SSD · NVMe planner"}
-          items={[
-            { id: "compare", label: "Compare designs", icon: GitCompareArrows },
-            {
-              id: "plan",
-              label: hdd ? "Shelves & hosts" : "Plan inputs",
-              icon: SlidersHorizontal,
-            },
-            { id: "explore", label: "Break-even", icon: ChartSpline },
-            { id: "audit", label: "Decision report", icon: FileChartColumn },
-          ]}
-          activeSection={activeSection}
-          onSectionChange={changeSection}
-        />
-        <NavigationGroup
-          label="Design editor"
+          label={
+            hdd ? "Design editor" : planning ? "Calculator · Build" : "Build"
+          }
           items={buildItems}
           hdd={hdd}
           activeSection={activeSection}
           onSectionChange={changeSection}
         />
         <NavigationGroup
-          label="Economics"
+          label={planning && !hdd ? "Calculator · Economics" : "Economics"}
           items={economicsItems}
           hdd={hdd}
           activeSection={activeSection}

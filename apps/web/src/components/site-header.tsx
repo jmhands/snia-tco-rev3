@@ -1,3 +1,4 @@
+import { capacityAllocations } from "@/lib/drive-tiers"
 import * as React from "react"
 import {
   BookmarkPlusIcon,
@@ -23,7 +24,6 @@ import {
   BreadcrumbItem,
   BreadcrumbList,
   BreadcrumbPage,
-  BreadcrumbSeparator,
 } from "@workspace/ui/components/breadcrumb"
 import { Button } from "@workspace/ui/components/button"
 import {
@@ -65,6 +65,7 @@ export function SiteHeader({
   onDeleteScenario,
   onCompareScenario,
   planning,
+  onModeChange,
   onShareLink,
   onExport,
   onExportJson,
@@ -81,6 +82,7 @@ export function SiteHeader({
   onCompareScenario: (id: string | null) => void
   hdd: boolean
   planning: boolean
+  onModeChange: (planning: boolean) => void
   onShareLink: () => void
   onExport: () => void
   onExportJson: () => void
@@ -105,18 +107,35 @@ export function SiteHeader({
 
   return (
     <header className="sticky top-0 z-20 flex h-(--header-height) shrink-0 items-center border-b bg-background/85 backdrop-blur-xl transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-(--header-height) print:hidden">
-      <div className="flex w-full items-center gap-1 px-2 sm:gap-2 sm:px-4 lg:px-6">
+      <div className="flex w-full items-center gap-1 px-2 sm:gap-2 sm:px-4 lg:px-6 max-[420px]:[&_button]:w-auto max-[420px]:[&_button]:min-w-0 max-[420px]:[&_button]:px-1">
         <SidebarTrigger className="-ml-1" />
         <Separator
           orientation="vertical"
           className="mx-1 h-4 data-vertical:self-auto"
         />
-        <Breadcrumb className="min-w-0">
+        <nav
+          aria-label="Workspace"
+          className="flex shrink-0 rounded-lg bg-muted p-0.5"
+        >
+          {(["Calculator", "Planner"] as const).map((label, i) => {
+            const current = planning === Boolean(i)
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-current={current ? "page" : undefined}
+                className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground aria-[current=page]:shadow-sm sm:px-3"
+                onClick={() => {
+                  if (!current) onModeChange(Boolean(i))
+                }}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </nav>
+        <Breadcrumb className="hidden min-w-0 lg:block">
           <BreadcrumbList className="flex-nowrap">
-            <BreadcrumbItem className="hidden sm:inline-flex">
-              {planning ? "Planner" : "Editor"}
-            </BreadcrumbItem>
-            <BreadcrumbSeparator className="hidden sm:list-item" />
             <BreadcrumbItem className="min-w-0">
               <BreadcrumbPage className="truncate">
                 {hdd
@@ -131,30 +150,35 @@ export function SiteHeader({
           {activeComparison && !planning ? (
             <Badge
               variant="secondary"
-              className="hidden gap-1 font-mono text-[0.625rem] xl:inline-flex"
+              className="hidden max-w-52 gap-1 font-mono text-[0.625rem] xl:inline-flex"
             >
               <GitCompareArrowsIcon data-icon="inline-start" />
-              VS {activeComparison.name.toUpperCase()}
+              <span className="truncate">
+                VS {activeComparison.name.toUpperCase()}
+              </span>
             </Badge>
           ) : (
             <Badge
               variant="outline"
-              className="hidden gap-1 font-mono tracking-wide lg:inline-flex"
+              className="hidden gap-1 font-mono tracking-wide xl:inline-flex"
             >
               <SparklesIcon data-icon="inline-start" />
               LIVE RECALC
             </Badge>
           )}
 
-          {!hdd && (
+          {!planning && (
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
               <SheetTrigger
                 aria-label="Scenarios"
                 render={<Button variant="outline" size="sm" />}
               >
                 <FolderKanbanIcon data-icon="inline-start" />
-                <span className="hidden md:inline">Scenarios</span>
-                <Badge variant="secondary" className="ml-0.5 px-1.5 font-mono">
+                <span className="hidden lg:inline">Scenarios</span>
+                <Badge
+                  variant="secondary"
+                  className="ml-0.5 hidden px-1.5 font-mono md:inline-flex"
+                >
                   {scenarios.length}
                 </Badge>
               </SheetTrigger>
@@ -162,8 +186,8 @@ export function SiteHeader({
                 <SheetHeader className="border-b">
                   <SheetTitle>Scenario Manager</SheetTitle>
                   <SheetDescription>
-                    Save or load the fixed editor configuration. Add it to the
-                    planner from Plan inputs.
+                    Save or load a calculator configuration. Add SSD snapshots
+                    to the Planner from Advanced inputs.
                   </SheetDescription>
                 </SheetHeader>
 
@@ -246,6 +270,9 @@ export function SiteHeader({
                           </Button>
                           <Button
                             size="sm"
+                            disabled={
+                              !capacityAllocations(scenario.model).length
+                            }
                             variant={isComparing ? "secondary" : "ghost"}
                             onClick={() => {
                               onCompareScenario(

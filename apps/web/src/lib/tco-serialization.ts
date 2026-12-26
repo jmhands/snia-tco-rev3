@@ -113,6 +113,19 @@ export function sanitizeModel(input: unknown): TcoModel {
       })
     : base.server.driveAllocations
 
+  // Older snapshots can reference the same profile from several rows.
+  // Give each allocation an independent editor key without changing its tier.
+  const assigned = new Set<string>()
+  for (const allocation of driveAllocations) {
+    if (assigned.has(allocation.driveId)) {
+      const profile = drives.find((d) => d.id === allocation.driveId)
+      if (!profile) continue
+      allocation.driveId = crypto.randomUUID()
+      drives.push({ ...profile, id: allocation.driveId })
+    }
+    assigned.add(allocation.driveId)
+  }
+
   const nicSpeedCandidate = finiteOr(
     rawServer.nicSpeedGbps,
     base.server.nicSpeedGbps

@@ -7,7 +7,6 @@ import {
   FileText,
   Printer,
   SlidersHorizontal,
-  TrendingUp,
   ChartSpline,
   Plus,
   CircleAlert,
@@ -65,7 +64,7 @@ import {
 import { Numeric } from "./planner-number"
 import { ShelfFields, AddShelf } from "./shelf-fields"
 import { integrated, reference } from "@/lib/jbod"
-import { flashOnly, type Family } from "@/lib/planning"
+import { calculatorSsdModel, type Family } from "@/lib/planning"
 import "./planner.css"
 
 type Props = {
@@ -287,21 +286,28 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
   const [newBuffer, setNewBuffer] = useState("")
   const s = plan.settings
   const selected = saved.find((v) => v.id === source)
-  const model = selected?.model ?? editor
+  const model = calculatorSsdModel(selected?.model ?? editor)
   const template = plan.designs[0].model
-  const mediaDrive = model.drives.find((d) =>
+  const mediaDrive = model?.drives.find((d) =>
     model.server.driveAllocations.some(
       (a) => a.driveId === d.id && a.role !== "cache"
     )
   )
   const add = () => {
+    if (!model) return
     const copy = structuredClone(mediaOnly ? template : model)
     if (mediaOnly && mediaDrive) {
       const id = crypto.randomUUID()
       copy.drives.push({ ...mediaDrive, id })
-      copy.server.driveAllocations = copy.server.driveAllocations.map((a) =>
-        a.role === "cache" ? a : { ...a, driveId: id }
+      const allocations = copy.server.driveAllocations
+      const count = allocations.reduce(
+        (sum, a) => sum + (a.role === "cache" ? 0 : a.count),
+        0
       )
+      copy.server.driveAllocations = [
+        { driveId: id, count, role: "capacity" },
+        ...allocations.filter((a) => a.role === "cache"),
+      ]
     }
     const name = mediaOnly
       ? "Media · " + mediaDrive?.name
@@ -378,7 +384,7 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
         ) : (
           <>
             <p>
-              Each design is a snapshot. Open a copy in the editor, then add or
+              Each design is a snapshot. Open a copy in Calculator, then add or
               replace it here. Measurements apply per node. Zero means unknown.
             </p>
             <p>
@@ -394,8 +400,8 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                   onChange={(e) => setSource(e.target.value)}
                 >
                   <option value="">
-                    {flashOnly(editor)
-                      ? "Current editor model"
+                    {calculatorSsdModel(editor)
+                      ? "Current calculator model"
                       : "Select an SSD model"}
                   </option>
                   {saved.map((v) => (
@@ -407,7 +413,7 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
               </label>
               <Button
                 disabled={
-                  !flashOnly(model) ||
+                  !model ||
                   plan.designs.length >= 12 ||
                   (mediaOnly && !mediaDrive)
                 }
@@ -417,6 +423,12 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                 Add design
               </Button>
             </div>
+            {!model && (
+              <p>
+                Select a saved SSD design or configure an SSD capacity pool in
+                Calculator before importing.
+              </p>
+            )}
             <label className="tick">
               <input
                 type="checkbox"
@@ -515,15 +527,16 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                   </Button>
                   <Button
                     variant="outline"
-                    disabled={!flashOnly(model)}
+                    disabled={!model}
                     onClick={() => {
+                      if (!model) return
                       patch(makeDesign(d.id, d.name, structuredClone(model)))
                       toast.success("Design replaced, measurements cleared", {
                         action: { label: "Undo", onClick: () => onPlan(plan) },
                       })
                     }}
                   >
-                    Replace from {selected ? "saved model" : "editor"}
+                    Replace from {selected ? "saved model" : "calculator"}
                   </Button>
                 </>
               )}
@@ -891,9 +904,8 @@ function Comparison({
   onPlan,
   results,
   navigate,
-  advanced,
   openAdvanced,
-}: Props & { advanced: boolean; openAdvanced: () => void }) {
+}: Props & { openAdvanced: () => void }) {
   const [cross, setCross] = useState(false)
   const [selected, setSelected] = useState("")
   const chosen =
@@ -902,12 +914,11 @@ function Comparison({
       : (results.find((r) => r.design.id === selected && !r.reason) ??
         results[0])
   const max = Math.max(1, ...results.map((r) => r.gross))
-  const curve = demandCurve(plan.settings)
   return (
     <>
       <section className="panel inset">
         <div className="split">
-          <h2>{advanced ? "Shared workload" : "Capacity and performance"}</h2>
+          <h2>Capacity and performance</h2>
           <div className="actions">
             <Button
               size="sm"
@@ -923,21 +934,7 @@ function Comparison({
             </Button>
           </div>
         </div>
-        {advanced ? (
-          <>
-            <Basics plan={plan} onPlan={onPlan} />
-            <div className="fine">
-              <TrendingUp size={15} />
-              <span>
-                {plan.settings.curve.length ? "Custom curve · " : ""}
-                {capacity(curve[0])} in year 1 → {capacity(curve.at(-1)!)} in
-                year {curve.length} · {pretty(plan.settings.iops)} random IOPS
-              </span>
-            </div>
-          </>
-        ) : (
-          <SimpleInputs plan={plan} onPlan={onPlan} />
-        )}
+        <SimpleInputs plan={plan} onPlan={onPlan} />
       </section>
       {cross && <FamilyComparison plan={plan} other={other} />}
       <section className="panel rankings">
@@ -1888,7 +1885,7 @@ function HddEditor({
 }
 export function Planner(props: Props) {
   const { section, plan, navigate, results } = props
-  const [advanced, setAdvanced] = useState(false)
+  const [advanced, setAdvanced] = useState(true)
   const openAdvanced = () => {
     setAdvanced(true)
     navigate("plan")
@@ -1961,11 +1958,7 @@ export function Planner(props: Props) {
         ))}
       </nav>
       {section === "compare" ? (
-        <Comparison
-          {...props}
-          advanced={advanced}
-          openAdvanced={openAdvanced}
-        />
+        <Comparison {...props} openAdvanced={openAdvanced} />
       ) : section === "plan" ? (
         <>
           <InputMode advanced={advanced} setAdvanced={setAdvanced} />

@@ -212,6 +212,19 @@ export function legacyPlan(): Plan {
 export function flashOnly(m: TcoModel) {
   return m.drives.every((v) => v.medium === "NVMe SSD")
 }
+// The calculator library may include unused HDD profiles. Only take an SSD
+// snapshot when every installed tier is flash, including cache.
+export function calculatorSsdModel(model: TcoModel): TcoModel | null {
+  const drives = model.drives.filter((d) => d.medium === "NVMe SSD")
+  const installed = model.server.driveAllocations
+  if (
+    !installed.some((a) => a.role !== "cache" && a.count > 0) ||
+    !installed.every((a) => drives.some((d) => d.id === a.driveId))
+  )
+    return null
+  return { ...model, drives }
+}
+
 export function jbodDesign(bays: number, driveIndex: number) {
   const m = structuredClone(REFERENCE_SCENARIOS[2].model)
   const v = DRIVE_PRESETS[driveIndex]

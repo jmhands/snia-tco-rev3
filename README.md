@@ -23,13 +23,15 @@
 
 Storage TCO Lab turns drive, server, cluster, protection, software, and operating assumptions into a single auditable total cost of ownership model. It is based on the structure of the SNIA Storage TCO 2.0 model and extends it with modern NVMe, 800G fabric, colocation, licensing, data-reduction, and durability controls.
 
-Start on **Compare designs** and select **SSD · NVMe** or **HDD · JBOD**. Each planner keeps its own workload, designs and report. **Compare SSD and HDD** temporarily ranks both sets under one workload and site. **Simple** starts with year-one effective TB, peak read GB/s and random IOPS. Use zero for either performance target to skip it. **Advanced inputs** opens the complete model, including growth, contract term and writes. Switching modes preserves the same assumptions. Select a design to see its annual purchases. **Plan inputs** covers constraints, contracts, migration, refresh, risk and source notes. **Break-even** tests a pair of designs and stresses the entire field. **Decision report** includes a printable summary and an expandable cost ledger.
+**Calculator** opens on **TCO summary**. Use **Build** and **Economics** in the sidebar to edit one fixed configuration. The calculator supports NVMe, HDD and hybrid scenarios. In **Server config**, choose **Cache / Metadata** on the last capacity profile to split its drives between tiers. Keep at least one capacity drive. If an older scenario has only cache drives, select **Capacity pool** on one profile to restore unit costs.
+
+Open **Planner** to compare designs. Select **SSD · NVMe** or **HDD · JBOD**. Each planner keeps its own workload, designs and report. **Compare SSD and HDD** temporarily ranks both sets under one workload and site. **Simple** starts with year-one effective TB, peak read GB/s and random IOPS. Use zero for either performance target to skip it. **Advanced inputs** opens the complete model, including growth, contract term and writes. Switching modes preserves the same assumptions. Select a design to see its annual purchases. **Plan inputs** covers constraints, contracts, migration, refresh, risk and source notes. **Break-even** tests a pair of designs and stresses the entire field. **Decision report** includes a printable summary and an expandable cost ledger.
 
 In **Shelves & hosts → Advanced**, edit the HDD hardware in place, duplicate an OCP configuration or add a custom JBOD. See [HDD architectures and S3 economics](docs/HDD-ARCHITECTURES.md) for the reference layouts, costs, cold drive scheduling and cloud comparison method.
 
 To test an SSD write buffer, select **Advanced inputs**, expand a QLC design and choose **Compare with SLC buffer**. See [write endurance](docs/MODEL.md#solid-state-write-endurance) for assumptions.
 
-The SSD planner works with snapshots. Use **Edit a copy** to customize hardware in the design editor. Return to **Plan inputs** to add the editor model or replace a snapshot. The existing **Fixed TCO** screen still calculates the exact configuration in the editor. Reset, Share and Export act on the current workspace. Plan JSON includes every design and assumption. Anyone who receives a share link can read its contents. Shared edits live in the current browser tab, so export JSON to keep them.
+The SSD planner works with snapshots. Use **Edit a copy** to customize hardware in the design editor. Return to **Plan inputs** to add the editor model or replace a snapshot. Only installed SSD configurations can be added to this planner. Unused HDD library profiles stay in Calculator. Reset, Share and Export act on the current workspace. Plan JSON includes every design and assumption. Anyone who receives a share link can read its contents. Shared edits live in the current browser tab, so export JSON to keep them.
 
 This model makes the capacity journey explicit:
 
@@ -43,8 +45,8 @@ Raw TB → Protected TB → Data-reduced TBe → Utilized TBe
 
 | Area                 | What you can model                                                                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Drive config         | NVMe SSD library and separate HDD shelf profiles, $/TB, power, performance and AFR               |
-| Server config        | Up to 108 bays per server, NVMe capacity and cache tiers, sockets, cores, DRAM, rack units, base power, NIC count, ports, link speed, and chassis cost       |
+| Drive config         | NVMe SSD and HDD profiles, $/TB, power, performance and AFR               |
+| Server config        | Up to 108 bays per server, capacity and cache tiers, sockets, cores, DRAM, rack units, base power, NIC count, ports, link speed, and chassis cost       |
 | Cluster config       | Server count, rack density, host network overhead, 32/64-port 400G/800G switches, breakouts, Optics/AOC/DAC presets, switch power, and fabric cost    |
 | Software & license   | Upfront raw-TB and per-server licenses plus recurring per-core and per-raw-TB subscriptions                                                           |
 | Workload & reduction | Deployment term, mirror, RAID 5, RAID 6, flexible erasure coding, drive/node failure domains, up to 240h rebuild, fleet durability, and reduction     |

@@ -1,3 +1,5 @@
+import { capacityAllocations } from "@/lib/drive-tiers"
+import { planningSection, readRoute, routeUrl } from "@/lib/navigation"
 import * as React from "react"
 
 import { SidebarInset, SidebarProvider } from "@workspace/ui/components/sidebar"
@@ -11,7 +13,7 @@ import {
   decodePlan,
   type Plan,
   type Family,
-  flashOnly,
+  calculatorSsdModel,
   splitLegacy,
 } from "@/lib/planning"
 import { compare, selectedResult } from "@/lib/lifecycle"
@@ -23,7 +25,6 @@ import { useTheme } from "@/components/theme-provider"
 import {
   DEFAULT_MODEL,
   REFERENCE_SCENARIOS,
-  SECTION_META,
   calculateTco,
   decodeModelFromUrlParam,
   encodeModelToUrlParam,
@@ -32,7 +33,6 @@ import {
   sanitizeModel,
   type SavedScenario,
   type SectionId,
-  type PlannerSection,
   type TcoModel,
 } from "@/lib/tco-model"
 
@@ -47,9 +47,6 @@ const storage = () => (copyId ? sessionStorage : localStorage)
 const STORAGE_KEY = "snia-tco-model-v20" + (copyId ? ":" + copyId : "")
 const OLD_KEY = "snia-planner-v1" + (copyId ? ":" + copyId : "")
 const PLAN_KEY = OLD_KEY.replace("v1", "v2")
-function planningSection(id: SectionId): id is PlannerSection {
-  return id === "compare" || id === "plan" || id === "explore" || id === "audit"
-}
 function download(content: string, type: string, name: string) {
   const url = URL.createObjectURL(new Blob([content], { type }))
   const link = document.createElement("a")
@@ -99,21 +96,8 @@ function loadWorkspace(): Workspace {
 }
 const SCENARIOS_STORAGE_KEY = "snia-tco-saved-scenarios-v1"
 
-const VALID_SECTIONS = new Set<SectionId>(
-  Object.keys(SECTION_META) as SectionId[]
-)
-
 function cloneDefaultModel() {
   return structuredClone(DEFAULT_MODEL)
-}
-
-function getSectionFromHash(): SectionId {
-  const rawHash = window.location.hash.slice(1).split("?")[0]
-  return VALID_SECTIONS.has(rawHash as SectionId)
-    ? (rawHash as SectionId)
-    : sharedModel
-      ? "summary"
-      : "compare"
 }
 
 function loadInitialModel(): TcoModel {
@@ -175,8 +159,8 @@ function loadSavedScenarios(): SavedScenario[] {
 
 export function App() {
   const { resolvedTheme } = useTheme()
-  const [activeSection, setActiveSectionState] =
-    React.useState<SectionId>(getSectionFromHash)
+  const [route, setRoute] = React.useState(() => readRoute(urlAtStart))
+  const activeSection = route.section
   const [model, setModel] = React.useState<TcoModel>(loadInitialModel)
   const [work, setWork] = React.useState<Workspace>(() => {
     const initial = loadWorkspace()
@@ -188,9 +172,13 @@ export function App() {
   const plan = work[work.active]
   const setPlan = (value: Plan) =>
     setWork((prev) => ({ ...prev, [value.family!]: value }))
-  const hdd = work.active === "hdd"
-  const planning = hdd || planningSection(activeSection)
-  const plans = React.useMemo(() => compare(plan), [plan])
+  const planning =
+    planningSection(activeSection) || (route.planning && work.active === "hdd")
+  const hdd = planning && work.active === "hdd"
+  const plans = React.useMemo(
+    () => (planning ? compare(plan) : []),
+    [plan, planning]
+  )
   const [customScenarios, setCustomScenarios] =
     React.useState<SavedScenario[]>(loadSavedScenarios)
   const [comparisonScenarioId, setComparisonScenarioId] = React.useState<
@@ -199,25 +187,29 @@ export function App() {
 
   const results = React.useMemo(() => calculateTco(model), [model])
   const allScenarios = React.useMemo(
-    () =>
-      [...REFERENCE_SCENARIOS, ...customScenarios].filter(
-        (s) => flashOnly(s.model) === flashOnly(model)
-      ),
-    [customScenarios, model]
+    () => [...REFERENCE_SCENARIOS, ...customScenarios],
+    [customScenarios]
+  )
+  const comparableScenarios = React.useMemo(
+    () => allScenarios.filter((s) => capacityAllocations(s.model).length > 0),
+    [allScenarios]
   )
   const comparisonScenario = React.useMemo(
     () =>
-      allScenarios.find((scenario) => scenario.id === comparisonScenarioId) ??
-      null,
-    [allScenarios, comparisonScenarioId]
+      comparableScenarios.find(
+        (scenario) => scenario.id === comparisonScenarioId
+      ) ?? null,
+    [comparableScenarios, comparisonScenarioId]
   )
 
-  const setActiveSection = React.useCallback((section: SectionId) => {
-    setActiveSectionState(section)
-    const url = new URL(window.location.href)
-    url.hash = section
-    window.history.replaceState(null, "", url.toString())
-  }, [])
+  const setActiveSection = React.useCallback(
+    (section: SectionId, inPlanner = planningSection(section)) => {
+      setRoute({ section, planning: inPlanner })
+    },
+    []
+  )
+  const navigate = (section: SectionId) =>
+    setActiveSection(section, hdd || planningSection(section))
 
   React.useEffect(() => {
     const handleHashChange = () => {
@@ -225,7 +217,11 @@ export function App() {
         location.reload()
         return
       }
-      setActiveSectionState(getSectionFromHash())
+      const url = new URL(location.href)
+      const active = url.searchParams.get("family")
+      if (active === "ssd" || active === "hdd")
+        setWork((prev) => ({ ...prev, active }))
+      setRoute(readRoute(url))
     }
     window.addEventListener("hashchange", handleHashChange)
     window.addEventListener("popstate", handleHashChange)
@@ -253,18 +249,19 @@ export function App() {
   React.useEffect(() => {
     try {
       storage().setItem(PLAN_KEY, JSON.stringify(work))
-      const url = new URL(location.href)
-      if (
-        url.searchParams.has("family") &&
-        url.searchParams.get("family") !== work.active
-      ) {
-        url.searchParams.set("family", work.active)
-        history.replaceState(null, "", url)
-      }
     } catch {
       toast.error("Cannot save plan. Export JSON to keep your edits.")
     }
   }, [work])
+
+  React.useEffect(() => {
+    const url = routeUrl(
+      new URL(location.href),
+      activeSection,
+      planning ? work.active : undefined
+    )
+    if (url.href !== location.href) history.replaceState(null, "", url)
+  }, [activeSection, planning, work.active])
 
   React.useEffect(() => {
     try {
@@ -279,7 +276,7 @@ export function App() {
 
   React.useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" })
-  }, [activeSection])
+  }, [activeSection, planning])
 
   const resetModel = React.useCallback(() => {
     const previousModel = structuredClone(model)
@@ -410,7 +407,6 @@ export function App() {
             return
           }
           if (!Array.isArray(parsed?.drives) || !parsed.server) throw Error()
-          setWork({ ...work, active: "ssd" })
           setActiveSection("summary")
           const sanitized = sanitizeModel(parsed)
           const previousModel = structuredClone(model)
@@ -420,8 +416,7 @@ export function App() {
               label: "Undo",
               onClick: () => {
                 setModel(previousModel)
-                setWork(work)
-                setActiveSection(activeSection)
+                setRoute(route)
               },
             },
           })
@@ -431,10 +426,16 @@ export function App() {
       }
       reader.readAsText(file)
     },
-    [model, work, setActiveSection, activeSection]
+    [model, work, setActiveSection, route]
   )
 
   const exportSummary = React.useCallback(() => {
+    if (!results.capacityDriveCount) {
+      toast.error(
+        "Assign capacity drives in Server config before exporting unit costs."
+      )
+      return
+    }
     const rows: Array<[string, string | number]> = [
       ["SNIA Storage TCO Lab", "Enhanced SNIA 2.0 model"],
       [
@@ -614,7 +615,8 @@ export function App() {
       <AppSidebar
         hddResult={hdd ? selectedResult(plan, plans) : undefined}
         activeSection={activeSection}
-        onSectionChange={setActiveSection}
+        planning={planning}
+        onSectionChange={navigate}
         tcoResults={results}
         variant="inset"
       />
@@ -626,6 +628,9 @@ export function App() {
           comparisonScenarioId={comparisonScenarioId}
           defaultScenarioName={defaultScenarioName}
           planning={planning}
+          onModeChange={(next) =>
+            setActiveSection(next ? "compare" : "summary")
+          }
           onLoadScenario={(scenario) => {
             handleLoadScenario(scenario)
             if (planning) setActiveSection("summary")
@@ -672,21 +677,6 @@ export function App() {
         <main
           className={planning ? "min-w-0 flex-1" : "tco-grid min-w-0 flex-1"}
         >
-          {!planning && !flashOnly(model) && (
-            <div className="bg-accent p-3 text-center text-xs">
-              Legacy fixed configuration · Integrated disks are separate from
-              the JBOD planner.{" "}
-              <button
-                className="underline"
-                onClick={() => {
-                  setWork({ ...work, active: "hdd" })
-                  setActiveSection("plan")
-                }}
-              >
-                Open HDD planner
-              </button>
-            </div>
-          )}
           {copyId && (
             <div className="bg-accent p-2 text-center text-xs print:hidden">
               Shared copy · Edits stay in this tab. Export JSON to keep them.{" "}
@@ -696,6 +686,27 @@ export function App() {
             </div>
           )}
           <div className="mx-auto w-full max-w-[96rem] p-4 sm:p-6 lg:p-8">
+            {!planning && !results.capacityDriveCount && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-sm"
+              >
+                <strong>Capacity drives required</strong>
+                <p className="my-1">
+                  Cache and metadata drives add cost without providing usable
+                  capacity. Assign a drive to the capacity pool to see unit
+                  costs.
+                </p>
+                {activeSection !== "server" && (
+                  <button
+                    className="font-medium underline"
+                    onClick={() => setActiveSection("server")}
+                  >
+                    Open Server config
+                  </button>
+                )}
+              </div>
+            )}
             {planning ? (
               <Planner
                 key={work.active}
@@ -716,12 +727,14 @@ export function App() {
                     : undefined
                 }
                 section={activeSection}
-                navigate={setActiveSection}
+                navigate={navigate}
                 plan={plan}
                 onPlan={setPlan}
                 results={plans}
                 editor={model}
-                saved={customScenarios.filter((v) => flashOnly(v.model))}
+                saved={customScenarios.filter((v) =>
+                  calculatorSsdModel(v.model)
+                )}
                 edit={(design) => {
                   handleLoadScenario({
                     id: design.id,
@@ -734,18 +747,22 @@ export function App() {
                 }}
               />
             ) : (
-              <ModelPages
-                activeSection={activeSection}
-                model={model}
-                results={results}
-                scenarios={allScenarios}
-                comparisonScenario={comparisonScenario}
-                onCompareScenario={setComparisonScenarioId}
-                onLoadScenario={handleLoadScenario}
-                onSaveScenario={handleSaveScenario}
-                onModelChange={setModel}
-                onSectionChange={setActiveSection}
-              />
+              (results.capacityDriveCount > 0 ||
+                activeSection === "drive" ||
+                activeSection === "server") && (
+                <ModelPages
+                  activeSection={activeSection}
+                  model={model}
+                  results={results}
+                  scenarios={comparableScenarios}
+                  comparisonScenario={comparisonScenario}
+                  onCompareScenario={setComparisonScenarioId}
+                  onLoadScenario={handleLoadScenario}
+                  onSaveScenario={handleSaveScenario}
+                  onModelChange={setModel}
+                  onSectionChange={setActiveSection}
+                />
+              )
             )}
           </div>
         </main>

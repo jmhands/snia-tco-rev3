@@ -58,6 +58,7 @@ export function SiteHeader({
   hdd,
   activeSection,
   scenarios,
+  canCompare,
   comparisonScenarioId,
   defaultScenarioName,
   onLoadScenario,
@@ -74,6 +75,7 @@ export function SiteHeader({
 }: {
   activeSection: SectionId
   scenarios: SavedScenario[]
+  canCompare: boolean
   comparisonScenarioId: string | null
   defaultScenarioName: string
   onLoadScenario: (scenario: SavedScenario) => void
@@ -271,6 +273,7 @@ export function SiteHeader({
                           <Button
                             size="sm"
                             disabled={
+                              !canCompare ||
                               !capacityAllocations(scenario.model).length
                             }
                             variant={isComparing ? "secondary" : "ghost"}

@@ -8,6 +8,7 @@ import { Toaster, toast } from "@workspace/ui/components/sonner"
 import { Planner } from "@/components/pages/planner"
 import {
   defaultPlan,
+  upgradeReferencePlan,
   parsePlan,
   encodePlan,
   decodePlan,
@@ -77,9 +78,10 @@ function loadWorkspace(): Workspace {
       const ssd = parsePlan(raw.ssd),
         hdd = parsePlan(raw.hdd)
       if (ssd.family !== "ssd" || hdd.family !== "hdd") throw Error()
+      const upgrade = !copyId && !raw.defaultsVersion
       return {
-        ssd,
-        hdd,
+        ssd: upgrade ? upgradeReferencePlan(ssd) : ssd,
+        hdd: upgrade ? upgradeReferencePlan(hdd) : hdd,
         archive: raw.archive ? parsePlan(raw.archive) : undefined,
         active: raw.active === "hdd" ? "hdd" : "ssd",
       }
@@ -248,7 +250,10 @@ export function App() {
 
   React.useEffect(() => {
     try {
-      storage().setItem(PLAN_KEY, JSON.stringify(work))
+      storage().setItem(
+        PLAN_KEY,
+        JSON.stringify({ ...work, defaultsVersion: 2 })
+      )
     } catch {
       toast.error("Cannot save plan. Export JSON to keep your edits.")
     }
@@ -625,7 +630,10 @@ export function App() {
           hdd={hdd}
           activeSection={activeSection}
           scenarios={allScenarios}
-          comparisonScenarioId={comparisonScenarioId}
+          canCompare={results.capacityDriveCount > 0}
+          comparisonScenarioId={
+            results.capacityDriveCount ? comparisonScenarioId : null
+          }
           defaultScenarioName={defaultScenarioName}
           planning={planning}
           onModeChange={(next) =>
@@ -686,27 +694,6 @@ export function App() {
             </div>
           )}
           <div className="mx-auto w-full max-w-[96rem] p-4 sm:p-6 lg:p-8">
-            {!planning && !results.capacityDriveCount && (
-              <div
-                role="alert"
-                className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-sm"
-              >
-                <strong>Capacity drives required</strong>
-                <p className="my-1">
-                  Cache and metadata drives add cost without providing usable
-                  capacity. Assign a drive to the capacity pool to see unit
-                  costs.
-                </p>
-                {activeSection !== "server" && (
-                  <button
-                    className="font-medium underline"
-                    onClick={() => setActiveSection("server")}
-                  >
-                    Open Server config
-                  </button>
-                )}
-              </div>
-            )}
             {planning ? (
               <Planner
                 key={work.active}
@@ -747,22 +734,20 @@ export function App() {
                 }}
               />
             ) : (
-              (results.capacityDriveCount > 0 ||
-                activeSection === "drive" ||
-                activeSection === "server") && (
-                <ModelPages
-                  activeSection={activeSection}
-                  model={model}
-                  results={results}
-                  scenarios={comparableScenarios}
-                  comparisonScenario={comparisonScenario}
-                  onCompareScenario={setComparisonScenarioId}
-                  onLoadScenario={handleLoadScenario}
-                  onSaveScenario={handleSaveScenario}
-                  onModelChange={setModel}
-                  onSectionChange={setActiveSection}
-                />
-              )
+              <ModelPages
+                activeSection={activeSection}
+                model={model}
+                results={results}
+                scenarios={comparableScenarios}
+                comparisonScenario={
+                  results.capacityDriveCount ? comparisonScenario : null
+                }
+                onCompareScenario={setComparisonScenarioId}
+                onLoadScenario={handleLoadScenario}
+                onSaveScenario={handleSaveScenario}
+                onModelChange={setModel}
+                onSectionChange={setActiveSection}
+              />
             )}
           </div>
         </main>

@@ -17,9 +17,14 @@ import {
 } from "../src/lib/planning"
 import { explore, planCsv } from "../src/lib/decision"
 
+// Preserve the original capacity-only reference cases independently of UI defaults.
+function capacityPlan(family: "ssd" | "hdd") {
+  return { ...defaultPlan(family), settings: legacyPlan().settings }
+}
+
 describe("Independent planners", () => {
   it("keeps the chosen HDD design in the editor after reranking, failed constraints and reload", () => {
-    const p = defaultPlan("hdd")
+    const p = capacityPlan("hdd")
     expect(selectedResult(p, compare(p)).design.id).toBe("dx1")
     p.selectedDesign = "meta7"
     p.settings.read = 80
@@ -56,8 +61,8 @@ describe("Independent planners", () => {
     expect(old.designs.length).toBe(4)
   })
   it("applies one workload and facility across families without modifying either plan", () => {
-    const s = defaultPlan(),
-      h = defaultPlan("hdd")
+    const s = capacityPlan("ssd"),
+      h = capacityPlan("hdd")
     s.settings.years = 2
     h.settings.read = 80
     const before = JSON.stringify([s, h])
@@ -74,7 +79,7 @@ describe("Independent planners", () => {
   })
 })
 describe("Whole OCP systems", () => {
-  const s = { ...defaultPlan("hdd").settings, demand: 100 }
+  const s = { ...legacyPlan().settings, demand: 100 }
   for (const [id, hosts, shelves, external, disks, cables, units] of [
     ["meta5", 2, 1, 0, 72, 0, 4],
     ["meta7", 1, 3, 2, 216, 4, 12],
@@ -112,7 +117,7 @@ describe("Whole OCP systems", () => {
     expect(project(t, s).reason).toContain("rack")
   })
   it("scales the physical inventory with throughput and cost in the explorer", () => {
-    const p = defaultPlan("hdd")
+    const p = capacityPlan("hdd")
     expect(compare(p)[0].design.id).toBe("dx1")
     p.settings.read = 80
     expect(compare(p)[0].design.id).toBe("meta5")
@@ -144,7 +149,7 @@ describe("Expandable external JBOD", () => {
     d.jbod.disposal = 60
     d.model.software.monthlyPerRawTB = 1
     const s = {
-      ...defaultPlan("hdd").settings,
+      ...legacyPlan().settings,
       years: 4,
       curve: [500, 1200, 1200, 500],
       life: 2,
@@ -165,7 +170,7 @@ describe("Expandable external JBOD", () => {
   })
   it("derates hosts for ports, network, power and measured reads", () => {
     const d = jbodDesign(60, 3)
-    const s = defaultPlan("hdd").settings
+    const s = legacyPlan().settings
     expect(project(d, s).years[0].nodes).toBe(3)
     d.jbod.hbas = 1
     expect(project(d, s).years[0].nodes).toBe(6)

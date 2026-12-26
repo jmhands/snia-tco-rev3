@@ -55,7 +55,7 @@ Raw TB → Protected TB → Data-reduced TBe → Utilized TBe
 
 ## Rev 1 baseline
 
-Reset in the editor restores the five-year reference scenario. Reset in the active planner restores three SSD or five HDD designs and the following baseline demand.
+Reset in Calculator restores the five-year reference scenario below. Planner starts at 10,000 TBe of usable demand with 10% annual growth. Choose **Use 10 PB example** under Advanced inputs to apply the [sample workload](docs/MODEL.md#planner-v2) to existing designs. Reset in Planner also restores the reference designs for the active family.
 
 | Assumption      | Default                                                                                   |
 | --------------- | ----------------------------------------------------------------------------------------- |

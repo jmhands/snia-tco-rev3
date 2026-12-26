@@ -102,10 +102,12 @@ export function DrivePage({
   model,
   results,
   onModelChange,
+  onOpenServer,
 }: {
   model: TcoModel
   results: TcoResults
   onModelChange: (model: TcoModel) => void
+  onOpenServer: () => void
 }) {
   const [selectedDriveId, setSelectedDriveId] = useState<string | null>(
     model.drives[0]?.id ?? null
@@ -340,6 +342,28 @@ export function DrivePage({
               </CardAction>
             </CardHeader>
             <CardContent>
+              {!results.capacityDriveCount && (
+                <div
+                  role="status"
+                  className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm"
+                >
+                  <div className="min-w-48 flex-1">
+                    <strong>Capacity drives required</strong>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {results.cacheDriveCount
+                        ? "Cache and metadata drives add cost without providing usable capacity. Assign a drive to the capacity pool to see unit costs."
+                        : model.drives.length
+                          ? "Assign a drive profile to the capacity pool in Server config to see unit costs."
+                          : "Add a media profile to start a capacity pool."}
+                    </p>
+                  </div>
+                  {model.drives.length > 0 && (
+                    <Button size="sm" variant="outline" onClick={onOpenServer}>
+                      Open Server config
+                    </Button>
+                  )}
+                </div>
+              )}
               {model.drives.length ? (
                 <Table>
                   <TableHeader>

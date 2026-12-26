@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { compare, project } from "../src/lib/lifecycle"
 import {
   defaultPlan,
+  legacyPlan,
   parsePlan,
   encodePlan,
   decodePlan,
@@ -11,7 +12,8 @@ import { planCsv, report } from "../src/lib/decision"
 import { calculateTco } from "../src/lib/tco-model"
 
 describe("SSD write buffer", () => {
-  const p = defaultPlan()
+  // A fixed fleet isolates the per-bay cost and endurance effects.
+  const p = { ...defaultPlan(), settings: legacyPlan().settings }
   const source = { ...p.designs[1], dwpd: 0.05, p99: 1, measuredRead: 2 }
   const settings = { ...p.settings, demand: 500, daily: 400 }
   function sample(destagePercent = 100, dwpd = 100) {

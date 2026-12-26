@@ -4,7 +4,7 @@
 
 Start with delivered capacity, growth, read GB/s, random IOPS and write volume. Specify the latency and recovery objectives, acceptable failure domains and restore window. A warm object store needs prompt access across many objects. An archive may be able to queue reads and tolerate disk wake-up or an asynchronous restore. Match those requirements before ranking cost per demanded TB-month.
 
-**Staging experiment.** Select HDD · JBOD with the reference inputs. At 4,777.5744 TBe and no read floor, DX-88 Cool needs four hosts and 352 disks. At 80 GB/s it needs eight hosts and 704 disks. Grand Canyon T5 can meet both example loads with ten hosts and 360 disks. The ranking changes because the assumed controller bandwidth limits Cool. Replace the example bandwidth and component costs with measured rates and quotes before drawing purchasing conclusions.
+**Staging experiment.** Select HDD · JBOD and set demand to 4,777.5744 TBe with zero growth, rebuild reserve, peak reads and random IOPS. At that demand, DX-88 Cool needs four hosts and 352 disks. At 80 GB/s it needs eight hosts and 704 disks. Grand Canyon T5 can meet both example loads with ten hosts and 360 disks. The ranking changes because the assumed controller bandwidth limits Cool. Replace the example bandwidth and component costs with measured rates and quotes before drawing purchasing conclusions.
 
 ## Published topologies
 

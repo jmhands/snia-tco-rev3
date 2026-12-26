@@ -91,6 +91,12 @@
 .planner p {
   font-size: 13px;
 }
+.planner .demand-preview {
+  gap: 4px 18px;
+}
+.planner .fine:empty {
+  display: none;
+}
 .planner .fine b {
   font: 550 13px var(--font-mono);
   color: var(--foreground);
@@ -405,8 +411,12 @@
   .planner .columns .bar {
     display: none;
   }
-  .planner .fine span {
+  .planner .fine:not(.demand-preview) span {
     flex: 1;
+  }
+  .planner .demand-preview {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
   }
   .planner .choice .bar {
     grid-column: 1/-1;

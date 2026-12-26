@@ -68,7 +68,7 @@ export function WorkloadPage({
     model.workload.parityShards
   )
   const isMirror = model.workload.protectionScheme === "mirror"
-  const durabilityDrives = results.capacityDriveCount || results.totalDrives
+  const durabilityDrives = results.capacityDriveCount
   const hasDriveMix = durabilityDrives > 0
   const failureDomain = model.workload.failureDomain ?? "drive"
   const durability = calculateDurability(
@@ -135,9 +135,7 @@ export function WorkloadPage({
           240,
           Math.max(
             1,
-            Math.round(
-              (largestDriveTB * 1_000_000) / (referenceNetMbps * 3600)
-            )
+            Math.round((largestDriveTB * 1_000_000) / (referenceNetMbps * 3600))
           )
         )
       : model.workload.rebuildTimeHours
@@ -523,7 +521,7 @@ export function WorkloadPage({
               <span className="text-[0.625rem] leading-relaxed text-muted-foreground">
                 {hasDriveMix
                   ? `Binomial rebuild-window model using the capacity pool's count-weighted ${results.weightedAfrPercent.toFixed(2)}% AFR, independent ${isMirror ? "copy" : "shard"} failures, and a ${model.workload.rebuildTimeHours}-hour rebuild across ${durability.protectionSetCount.toFixed(1)} protection sets.${results.cacheDriveCount > 0 ? ` Excludes ${results.cacheDriveCount} cache/metadata drives from pool AFR.` : ""}`
-                  : "Add at least one configured drive profile to Server Config to calculate durability."}
+                  : "Assign a capacity drive in Server config to calculate durability."}
               </span>
             </CardFooter>
           </Card>
@@ -688,7 +686,9 @@ export function WorkloadPage({
             },
             {
               label: "TCO / effective TB",
-              value: formatCurrency(results.tcoPerEffectiveTB, 2),
+              value: hasDriveMix
+                ? formatCurrency(results.tcoPerEffectiveTB, 2)
+                : "—",
             },
           ]}
         />

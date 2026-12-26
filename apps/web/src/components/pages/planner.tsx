@@ -35,6 +35,7 @@ import {
   flags,
   keys,
   demandCurve,
+  applyStarterWorkload,
   dimensions,
   makeDesign,
   type Design,
@@ -193,6 +194,50 @@ function EvidenceInputs({
     </div>
   )
 }
+function DemandPreview({ plan }: Pick<Inputs, "plan">) {
+  const s = plan.settings
+  const curve = demandCurve(s)
+  const demandLabel = (tb: number) =>
+    tb >= 1000 ? pretty(tb / 1000) + " PBe" : capacity(tb)
+  return (
+    <div className="fine demand-preview">
+      <span>
+        <b>{demandLabel(curve[0])}</b>
+        {s.years > 1 ? (
+          <>
+            {" "}
+            → <b>{demandLabel(curve.at(-1)!)}</b> over {s.years} years
+          </>
+        ) : (
+          " in year 1"
+        )}
+      </span>
+      <span>
+        {s.years > 1 && (
+          <>
+            {s.curve.length
+              ? "Custom yearly demand"
+              : s.growth + "% annual growth"}{" "}
+            ·{" "}
+          </>
+        )}
+        {s.upfront ? "All upfront" : "Add each year"}
+      </span>
+      {!!s.iops && (
+        <span>
+          {pretty(s.iops)} IOPS · {s.block} KiB · {s.writes}% writes
+        </span>
+      )}
+      {(s.reduction > 0 || s.reserve > 0) && (
+        <span>
+          {!!s.reduction && <>{s.reduction}× data reduction</>}
+          {s.reduction > 0 && s.reserve > 0 && " · "}
+          {!!s.reserve && <>{s.reserve}% rebuild reserve</>}
+        </span>
+      )}
+    </div>
+  )
+}
 function SimpleInputs({ plan, onPlan }: Inputs) {
   const s = plan.settings
   return (
@@ -214,25 +259,14 @@ function SimpleInputs({ plan, onPlan }: Inputs) {
         />
         <InputSet plan={plan} onPlan={onPlan} names={["read", "iops"]} />
       </div>
+      <DemandPreview plan={plan} />
       <p>
-        Enter usable capacity after protection and fill targets. Leave either
-        performance target at zero to skip it.
+        Enter effective capacity after protection, reduction and target fill.
+        Set either performance target to zero to skip it.
       </p>
       <div className="fine">
-        <span>
-          {s.years} years ·{" "}
-          {s.curve.length
-            ? "Custom yearly demand"
-            : s.growth + "% annual growth"}{" "}
-          · {s.upfront ? "All upfront" : "Add each year"}
-        </span>
         {!!s.daily && <span>{pretty(s.daily)} TB/day host writes</span>}
         {!!s.latency && <span>{pretty(s.latency)} ms p99</span>}
-        {!!s.iops && (
-          <span>
-            {s.block} KiB · {s.writes}% writes
-          </span>
-        )}
         {s.curve.length > 0 && <span>Edit later years in Advanced.</span>}
         {(keys.some(
           (k) =>
@@ -244,6 +278,10 @@ function SimpleInputs({ plan, onPlan }: Inputs) {
               "years",
               "daily",
               "latency",
+              "block",
+              "writes",
+              "reserve",
+              "reduction",
             ].includes(k) && s[k] !== fields[k][1]
         ) ||
           Object.keys(flags).some((k) => k !== "upfront" && s[k as Flag])) && (
@@ -328,8 +366,23 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
   return (
     <>
       <section className="panel inset">
-        <h2>Demand and growth</h2>
+        <div className="split">
+          <h2>Demand and growth</h2>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              onPlan(applyStarterWorkload(plan))
+              toast.success("Applied 10 PB example workload", {
+                action: { label: "Undo", onClick: () => onPlan(plan) },
+              })
+            }}
+          >
+            Use 10 PB example
+          </Button>
+        </div>
         <Basics plan={plan} onPlan={onPlan} />
+        <DemandPreview plan={plan} />
         <label className="tick">
           <input
             type="checkbox"
@@ -566,9 +619,9 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
       <section className="panel inset">
         <h2>Constraints and lifecycle</h2>
         <p>
-          Zero disables an optional constraint or charge. Reduction and fill
-          default to each design. The plan sets the term, discount rate and
-          resale for all designs.
+          Zero disables an optional constraint or charge. Set shared reduction
+          or fill to zero to use each design’s value. The plan sets the term,
+          discount rate and resale for all designs.
         </p>
         {groups.map(([name, names], i) => (
           <details key={name} open={i === 0}>

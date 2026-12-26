@@ -14,7 +14,7 @@ import {
   type TcoModel,
 } from "./tco-model"
 
-// label, initial value, minimum, maximum, integer
+// Label, legacy fallback, minimum, maximum, integer. New plans use starterWorkload.
 type Spec = [string, number, number?, number?, boolean?]
 export const fields = {
   spread: ["Stress range · ±%", 20, 0, 90],
@@ -282,6 +282,33 @@ export function referenceDesign(layout: Reference) {
   }
   return d
 }
+// Decimal PB of effective demand. These are editable examples, not measured
+// service levels. Do not infer sustained daily writes from a peak IOPS target.
+export function starterWorkload(family: Family) {
+  return {
+    demand: 10_000,
+    years: 5,
+    growth: 10,
+    read: family === "ssd" ? 100 : 20,
+    iops: family === "ssd" ? 1_000_000 : 25_000,
+    block: 4,
+    writes: 20,
+    reserve: 10,
+    reduction: 1,
+  }
+}
+
+export function applyStarterWorkload(plan: Plan): Plan {
+  const preset = starterWorkload(plan.family ?? "ssd")
+  const notes = { ...plan.notes }
+  for (const key of Object.keys(preset) as Key[]) delete notes[key]
+  return {
+    ...plan,
+    notes,
+    settings: { ...plan.settings, ...preset, curve: [] },
+  }
+}
+
 export function defaultPlan(family: Family = "ssd"): Plan {
   const p = legacyPlan()
   const ssd = family === "ssd"
@@ -300,6 +327,7 @@ export function defaultPlan(family: Family = "ssd"): Plan {
   return {
     ...p,
     version: 2,
+    settings: { ...p.settings, ...starterWorkload(family) },
     family,
     designs,
     study: {
@@ -311,6 +339,16 @@ export function defaultPlan(family: Family = "ssd"): Plan {
     },
   }
 }
+// The app autosaved both reference plans even when only Calculator was opened.
+// Upgrade only exact, untouched local examples. Imports and shared copies use
+// parsePlan directly so historical results remain reproducible.
+export function upgradeReferencePlan(plan: Plan): Plan {
+  if (!plan.family) return plan
+  const current = defaultPlan(plan.family)
+  const old = parsePlan({ ...current, settings: legacyPlan().settings })
+  return JSON.stringify(plan) === JSON.stringify(old) ? current : plan
+}
+
 export function splitLegacy(p: Plan): Plan {
   const designs = p.designs.filter((d) => flashOnly(d.model))
   const base = defaultPlan()

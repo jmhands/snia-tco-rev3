@@ -5,7 +5,6 @@ import * as React from "react"
 import { SidebarInset, SidebarProvider } from "@workspace/ui/components/sidebar"
 import { Toaster, toast } from "@workspace/ui/components/sonner"
 
-import { Planner } from "@/components/pages/planner"
 import {
   defaultPlan,
   upgradeReferencePlan,
@@ -36,6 +35,11 @@ import {
   type SectionId,
   type TcoModel,
 } from "@/lib/tco-model"
+
+const Planner = React.lazy(async () => {
+  const { Planner } = await import("@/components/pages/planner")
+  return { default: Planner }
+})
 
 const urlAtStart = new URL(location.href)
 const sharedPlan = urlAtStart.hash.split("?plan=")[1]
@@ -695,44 +699,49 @@ export function App() {
           )}
           <div className="mx-auto w-full max-w-[96rem] p-4 sm:p-6 lg:p-8">
             {planning ? (
-              <Planner
-                key={work.active}
-                other={work[work.active === "ssd" ? "hdd" : "ssd"]}
-                switchFamily={(active) => {
-                  if (active !== work.active && !planningSection(activeSection))
-                    setActiveSection("compare")
-                  setWork({ ...work, active })
-                }}
-                archive={
-                  work.archive
-                    ? () =>
-                        download(
-                          JSON.stringify(work.archive, null, 2),
-                          "application/json",
-                          "legacy-plan.json"
-                        )
-                    : undefined
-                }
-                section={activeSection}
-                navigate={navigate}
-                plan={plan}
-                onPlan={setPlan}
-                results={plans}
-                editor={model}
-                saved={customScenarios.filter((v) =>
-                  calculatorSsdModel(v.model)
-                )}
-                edit={(design) => {
-                  handleLoadScenario({
-                    id: design.id,
-                    name: design.name,
-                    model: design.model,
-                    description: "",
-                    updatedAt: "",
-                  })
-                  setActiveSection("drive")
-                }}
-              />
+              <React.Suspense fallback={<p role="status">Loading planner…</p>}>
+                <Planner
+                  key={work.active}
+                  other={work[work.active === "ssd" ? "hdd" : "ssd"]}
+                  switchFamily={(active) => {
+                    if (
+                      active !== work.active &&
+                      !planningSection(activeSection)
+                    )
+                      setActiveSection("compare")
+                    setWork({ ...work, active })
+                  }}
+                  archive={
+                    work.archive
+                      ? () =>
+                          download(
+                            JSON.stringify(work.archive, null, 2),
+                            "application/json",
+                            "legacy-plan.json"
+                          )
+                      : undefined
+                  }
+                  section={activeSection}
+                  navigate={navigate}
+                  plan={plan}
+                  onPlan={setPlan}
+                  results={plans}
+                  editor={model}
+                  saved={customScenarios.filter((v) =>
+                    calculatorSsdModel(v.model)
+                  )}
+                  edit={(design) => {
+                    handleLoadScenario({
+                      id: design.id,
+                      name: design.name,
+                      model: design.model,
+                      description: "",
+                      updatedAt: "",
+                    })
+                    setActiveSection("drive")
+                  }}
+                />
+              </React.Suspense>
             ) : (
               <ModelPages
                 activeSection={activeSection}

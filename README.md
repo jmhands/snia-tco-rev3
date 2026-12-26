@@ -124,8 +124,8 @@ This is a comparative planning signal, not a durability guarantee. The current m
 
 ### Prerequisites
 
-- [Bun](https://bun.sh/) 1.3 or newer
-- Node.js 20 or newer
+- [Bun](https://bun.sh/) 1.5.0
+- Node.js 22.19 or newer
 
 ### Run locally
 
@@ -141,16 +141,14 @@ Open the local URL printed by Vite. It is normally [http://localhost:5173](http:
 ### Production check
 
 ```bash
-bun run typecheck
-bun run lint
-bun run build
+bun run verify
 ```
 
-The production bundle is written to `apps/web/dist`.
+The build runs TypeScript 7.1. The web and UI workspaces use [Microsoft’s compatibility package](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0) to supply the TypeScript 6 API required by typescript-eslint. The production bundle is written to `apps/web/dist`.
 
 ### Deploy to Cloudflare Pages
 
-Cloudflare Pages uses manual Wrangler uploads. GitHub Actions verifies pushes and pull requests on both branches. The Pages project has no Git provider attached. Authenticate with `wrangler login` if needed. Run commands from the repository root.
+Cloudflare Pages uses manual Wrangler uploads. GitHub Actions verifies pushes and pull requests on both branches. The Pages project has no Git provider attached. Authenticate with `bun run wrangler login` if needed. Run commands from the repository root.
 
 1. Push `develop` and verify the branch and CI run. Build a clean checkout of that revision and upload the **preview**.
 
@@ -160,7 +158,7 @@ Cloudflare Pages uses manual Wrangler uploads. GitHub Actions verifies pushes an
    git status --short --branch
    bun install --frozen-lockfile
    bun run verify
-   wrangler pages deploy apps/web/dist --project-name snia-tco-rev3 --branch develop
+   bun run wrangler pages deploy apps/web/dist --project-name snia-tco-rev3 --branch develop
    ```
 
 2. Test [staging](https://develop.snia-tco-rev3.pages.dev/) and record the unique deployment URL and commit. Check the [release cases](docs/MODEL.md#staging-checklist) before merging a PR from `develop` into `main`.
@@ -172,10 +170,10 @@ Cloudflare Pages uses manual Wrangler uploads. GitHub Actions verifies pushes an
    git status --short --branch
    bun install --frozen-lockfile
    bun run verify
-   wrangler pages deploy apps/web/dist --project-name snia-tco-rev3 --branch main
+   bun run wrangler pages deploy apps/web/dist --project-name snia-tco-rev3 --branch main
    ```
 
-4. Check [sniatco.org](https://sniatco.org/) and [the production Pages domain](https://snia-tco-rev3.pages.dev/). Verify the commit and environment with `wrangler pages deployment list --project-name snia-tco-rev3`. For rollback, select the previous known-good production deployment in Cloudflare Pages and verify both domains again.
+4. Check [sniatco.org](https://sniatco.org/) and [the production Pages domain](https://snia-tco-rev3.pages.dev/). Verify the commit and environment with `bun run wrangler pages deployment list --project-name snia-tco-rev3`. For rollback, select the previous known-good production deployment in Cloudflare Pages and verify both domains again.
 
 ## Useful commands
 

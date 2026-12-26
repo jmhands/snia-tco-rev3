@@ -1,3 +1,4 @@
+import { bufferTier, writeLoad } from "./write-buffer"
 import {
   calculateTco,
   DEFAULT_DRIVE_PERFORMANCE,
@@ -28,6 +29,12 @@ export type Line = keyof typeof lineNames
 export const lines = Object.keys(lineNames) as Line[]
 type Ledger = Record<Line, number>
 export type Year = {
+  endurance?: {
+    capacityTB: number
+    bufferTB: number
+    capacityDwpd: number
+    bufferDwpd: number
+  }
   jbod?: JbodInventory & { added: number; refreshed: number }
   year: number
   demand: number
@@ -161,19 +168,44 @@ function sizeServers(
   const hasFlash = pool.some((v) => v.drive.medium === "NVMe SSD")
   if (hasFlash && s.daily && !d.dwpd)
     return failed("Capacity SSD endurance rating required")
+  const tier = d.buffer ? bufferTier(m) : undefined
+  if (d.buffer && (!tier || tier.count < d.buffer.copies))
+    return failed("Each buffer copy requires its own SSD per node")
+  if (d.buffer && s.daily && !d.buffer.dwpd)
+    return failed("Buffer SSD endurance rating required")
+  const load = writeLoad(d, s.daily, base.protectionFactor)
+  const bufferRaw = tier ? tier.drive.capacityTB * tier.count : 0
   const capacity = base.effectiveCapacityTB / m.cluster.serverCount
   const fabric = base.hostBandwidthPerServerGbps / 8
   const available = 1 - s.reserve / 100
   const read =
     Math.min(fabric, d.measuredRead || rate("readMBps") / 1000) * available
   const write = (rate("writeMBps") / 1000 / base.protectionFactor) * available
+  const bufferWrite = tier
+    ? ((tier.count *
+        (tier.drive.writeMBps ??
+          DEFAULT_DRIVE_PERFORMANCE["NVMe SSD"].writeMBps)) /
+        1000) *
+      available
+    : Infinity
   const mix = s.writes / 100
   const blockGB = (s.block * 1024) / 1e9
   const iops = Math.min(
     (rate("randomIops") * available) / (1 + mix * (base.protectionFactor - 1)),
     1 - mix > 0 ? read / blockGB / (1 - mix) : Infinity,
     mix ? write / blockGB / mix : Infinity,
-    (fabric * available) / blockGB
+    (fabric * available) / blockGB,
+    mix && tier && d.buffer
+      ? Math.min(
+          bufferWrite / blockGB,
+          tier.count *
+            (tier.drive.randomIops ??
+              DEFAULT_DRIVE_PERFORMANCE["NVMe SSD"].randomIops) *
+            available
+        ) /
+          mix /
+          d.buffer.copies
+      : Infinity
   )
   const width = base.protectionDataShards + base.protectionParityShards
   const placement =
@@ -184,12 +216,12 @@ function sizeServers(
     Placement: placement,
     "Read throughput": ratio(s.read, read),
     "Random IOPS": ratio(s.iops, iops),
-    "Write rate": ratio(s.daily, write * 86.4),
+    "Write rate": ratio(load.capacityTB, write * base.protectionFactor * 86.4),
+    "Host write bandwidth": ratio(s.daily, fabric * available * 86.4),
+    "Buffer write bandwidth": ratio(load.bufferTB, bufferWrite * 86.4),
+    "Buffer endurance": ratio(load.bufferTB, (d.buffer?.dwpd ?? 0) * bufferRaw),
     "SSD endurance": hasFlash
-      ? ratio(
-          s.daily,
-          (d.dwpd * base.rawCapacityPerServerTB) / base.protectionFactor
-        )
+      ? ratio(load.capacityTB, d.dwpd * base.rawCapacityPerServerTB)
       : 0,
   }
   const requirements = {
@@ -224,6 +256,15 @@ function sizeServers(
     racks,
     r,
     inv: undefined,
+    endurance:
+      hasFlash && s.daily
+        ? {
+            ...load,
+            capacityDwpd:
+              load.capacityTB / (count * base.rawCapacityPerServerTB),
+            bufferDwpd: bufferRaw ? load.bufferTB / (count * bufferRaw) : 0,
+          }
+        : undefined,
     capacity: capacity * count,
     read: read * count,
     iops: iops * count,
@@ -414,6 +455,9 @@ export function project(
       capacity,
       ...(inv
         ? { jbod: { ...inv, added: newShelves, refreshed: refreshedShelves } }
+        : {}),
+      ...("endurance" in fleet && fleet.endurance
+        ? { endurance: fleet.endurance }
         : {}),
       nodes: count,
       added,

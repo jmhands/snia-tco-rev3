@@ -1,3 +1,4 @@
+import { bufferInputs, bufferTier, type WriteBuffer } from "./write-buffer"
 import {
   shelfInputs,
   layouts,
@@ -116,6 +117,7 @@ export type Settings = Record<Key, number> &
 export type Evidence = { source: string; date: string; confidence: string }
 export type Family = "ssd" | "hdd"
 export type Design = {
+  buffer?: WriteBuffer
   jbod?: Shelf
   id: string
   name: string
@@ -363,7 +365,10 @@ export function parsePlan(input: unknown): Plan {
         model.drives[0].medium !== "HDD")
     )
       throw Error("Expected HDD shelf")
+    if (d.buffer && (plan.family !== "ssd" || !bufferTier(model)))
+      throw Error("Write buffer requires a dedicated SSD cache allocation")
     return {
+      ...(d.buffer ? { buffer: bufferInputs(d.buffer) } : {}),
       ...(plan.family === "hdd" ? { jbod: shelfInputs(d.jbod) } : {}),
       id,
       name: clean(d.name) || "Custom design",

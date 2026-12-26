@@ -125,6 +125,9 @@ export function risks(plan: Plan, results: Result[]) {
       ? "Check pricing and performance sources for " +
         unchecked.map((d) => d.name).join(", ")
       : "",
+    plan.designs.some((d) => d.buffer && d.buffer.destagePercent !== 100)
+      ? "Validate forwarded writes against measured traffic before protection. Check both SSD endurance ratings."
+      : "",
     !plan.settings.latency ? "No latency target specified." : "",
     plan.family !== "hdd" && !plan.settings.daily
       ? "Daily write endurance has not been tested."
@@ -202,6 +205,31 @@ export function report(
               formatCurrency(r.unit, 2) + "/TBe/mo",
               (r.design.jbod ? "hosts " : "nodes ") +
                 r.years.map((y) => y.nodes).join(" → "),
+              ...(r.design.buffer
+                ? [
+                    "buffer copies " +
+                      r.design.buffer.copies +
+                      ", " +
+                      r.design.buffer.destagePercent +
+                      "% forwarded before protection",
+                  ]
+                : []),
+              ...(r.years[0]?.endurance
+                ? [
+                    "year 1 capacity DWPD " +
+                      r.years[0].endurance.capacityDwpd.toFixed(4) +
+                      " / " +
+                      r.design.dwpd,
+                    ...(r.design.buffer
+                      ? [
+                          "buffer DWPD " +
+                            r.years[0].endurance.bufferDwpd.toFixed(4) +
+                            " / " +
+                            r.design.buffer.dwpd,
+                        ]
+                      : []),
+                  ]
+                : []),
               ...(r.design.jbod
                 ? ["chassis " + r.years.map((y) => y.jbod?.shelves).join(" → ")]
                 : []),
@@ -305,6 +333,14 @@ export function planCsv(plan: Plan, results: Result[]) {
       "Peak kW",
       "Read GB/s",
       "IOPS",
+      ...(plan.family === "ssd"
+        ? [
+            "Capacity writes TB/day",
+            "Capacity DWPD required",
+            "Buffer writes TB/day",
+            "Buffer DWPD required",
+          ]
+        : []),
       "Limiting factor",
       "Order month (start = 0)",
       ...lines.map((k) => lineNames[k]),
@@ -347,6 +383,14 @@ export function planCsv(plan: Plan, results: Result[]) {
         y.kw,
         y.read,
         y.iops,
+        ...(plan.family === "ssd"
+          ? [
+              y.endurance?.capacityTB ?? "",
+              y.endurance?.capacityDwpd ?? "",
+              y.endurance?.bufferTB ?? "",
+              y.endurance?.bufferDwpd ?? "",
+            ]
+          : []),
         y.limit,
         y.added + y.refreshed + (y.jbod?.added ?? 0) + (y.jbod?.refreshed ?? 0)
           ? y.orderMonth
@@ -381,6 +425,9 @@ export function planCsv(plan: Plan, results: Result[]) {
       "Measured p99 ms",
       plan.family === "hdd" ? "JBOD JSON" : "DWPD",
       ...(plan.family === "hdd" ? ["Topology reference"] : []),
+      ...(plan.family === "ssd"
+        ? ["Buffer copies", "Buffer DWPD rating", "Forwarded writes %"]
+        : []),
       "Measured GB/s/node",
       "Model JSON",
     ],
@@ -392,6 +439,13 @@ export function planCsv(plan: Plan, results: Result[]) {
       d.p99,
       d.jbod ? JSON.stringify(d.jbod) : d.dwpd,
       ...(d.jbod ? [reference(d.jbod)?.source ?? "Custom"] : []),
+      ...(plan.family === "ssd"
+        ? [
+            d.buffer?.copies ?? "",
+            d.buffer?.dwpd ?? "",
+            d.buffer?.destagePercent ?? "",
+          ]
+        : []),
       d.measuredRead,
       JSON.stringify(d.model),
     ]),

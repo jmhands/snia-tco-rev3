@@ -1,3 +1,4 @@
+import { BufferFields } from "./buffer-fields"
 import { useMemo, useState } from "react"
 import {
   ArrowRight,
@@ -193,11 +194,97 @@ function EvidenceInputs({
     </div>
   )
 }
+function SimpleInputs({ plan, onPlan }: Inputs) {
+  const s = plan.settings
+  return (
+    <>
+      <div className="inputs">
+        <Numeric
+          label="Year 1 capacity · TBe"
+          value={s.curve[0] ?? s.demand}
+          min={1}
+          max={1e8}
+          onChange={(demand) =>
+            onPlan({
+              ...plan,
+              settings: s.curve.length
+                ? { ...s, curve: [demand, ...s.curve.slice(1)] }
+                : { ...s, demand },
+            })
+          }
+        />
+        <InputSet plan={plan} onPlan={onPlan} names={["read", "iops"]} />
+      </div>
+      <p>
+        Enter usable capacity after protection and fill targets. Leave either
+        performance target at zero to skip it.
+      </p>
+      <div className="fine">
+        <span>
+          {s.years} years ·{" "}
+          {s.curve.length
+            ? "Custom yearly demand"
+            : s.growth + "% annual growth"}{" "}
+          · {s.upfront ? "All upfront" : "Add each year"}
+        </span>
+        {!!s.daily && <span>{pretty(s.daily)} TB/day host writes</span>}
+        {!!s.latency && <span>{pretty(s.latency)} ms p99</span>}
+        {!!s.iops && (
+          <span>
+            {s.block} KiB · {s.writes}% writes
+          </span>
+        )}
+        {s.curve.length > 0 && <span>Edit later years in Advanced.</span>}
+        {(keys.some(
+          (k) =>
+            ![
+              "demand",
+              "read",
+              "iops",
+              "growth",
+              "years",
+              "daily",
+              "latency",
+            ].includes(k) && s[k] !== fields[k][1]
+        ) ||
+          Object.keys(flags).some((k) => k !== "upfront" && s[k as Flag])) && (
+          <span>Advanced settings are active.</span>
+        )}
+      </div>
+    </>
+  )
+}
+
+function InputMode({
+  advanced,
+  setAdvanced,
+}: {
+  advanced: boolean
+  setAdvanced: (mode: boolean) => void
+}) {
+  return (
+    <div className="actions" role="group" aria-label="Input mode">
+      {[false, true].map((mode) => (
+        <Button
+          size="sm"
+          key={String(mode)}
+          variant={advanced === mode ? "default" : "outline"}
+          aria-pressed={advanced === mode}
+          onClick={() => setAdvanced(mode)}
+        >
+          {mode ? "Advanced" : "Simple"}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
 function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
   const hdd = plan.family === "hdd"
   const [note, setNote] = useState<Key>("demand")
   const [source, setSource] = useState("")
   const [mediaOnly, setMediaOnly] = useState(false)
+  const [newBuffer, setNewBuffer] = useState("")
   const s = plan.settings
   const selected = saved.find((v) => v.id === source)
   const model = selected?.model ?? editor
@@ -294,6 +381,11 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
               Each design is a snapshot. Open a copy in the editor, then add or
               replace it here. Measurements apply per node. Zero means unknown.
             </p>
+            <p>
+              To test write buffering, expand an SSD design and choose{" "}
+              <b>Compare with SLC buffer</b>. Set host writes under Workload and
+              placement. The new hardware values are examples.
+            </p>
             <div className="actions">
               <label>
                 Import from
@@ -344,7 +436,7 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
           </>
         )}
         {plan.designs.map((d) => (
-          <details key={d.id}>
+          <details key={d.id} open={newBuffer === d.id || undefined}>
             <summary>
               {d.name || "Unnamed design"} · {d.model.server.name}
             </summary>
@@ -379,6 +471,20 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
               />
             </div>
             {d.jbod && <ShelfFields design={d} shelf={d.jbod} patch={patch} />}
+            {!hdd && (
+              <BufferFields
+                design={d}
+                patch={patch}
+                full={plan.designs.length >= 12}
+                add={(copy) => {
+                  const designs = [...plan.designs]
+                  designs.splice(designs.indexOf(d) + 1, 0, copy)
+                  onPlan({ ...plan, designs })
+                  setNewBuffer(copy.id)
+                  toast.success("Added a buffered copy below this design")
+                }}
+              />
+            )}
             <EvidenceInputs
               item={d.evidence}
               change={(evidence) => patch({ ...d, evidence })}
@@ -463,6 +569,8 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                 Capacity-tier ceilings exclude cache hits. Rebuild reserve
                 reduces available throughput and IOPS. A p99 target requires a
                 measurement.
+                {!hdd &&
+                  " To check endurance, set host TB/day and enter DWPD for each SSD tier. A buffer only reduces capacity writes when you set a forwarded share below 100%."}
               </p>
             )}
             {i === 1 && (
@@ -559,6 +667,20 @@ function Schedule({ r }: { r: Result }) {
           includes purchases, refreshes and operating costs.
         </p>
       )}
+      {r.design.buffer && (
+        <p>
+          Buffer · {r.design.buffer.copies} copies ·{" "}
+          {r.design.buffer.destagePercent}% of writes reach capacity before
+          protection.{" "}
+          {first.endurance
+            ? "Rated for " +
+              r.design.buffer.dwpd +
+              " buffer DWPD and " +
+              r.design.dwpd +
+              " capacity DWPD."
+            : "Set host writes and both DWPD ratings in Advanced to check endurance."}
+        </p>
+      )}
       <div className="scroll">
         <table>
           <thead>
@@ -604,6 +726,24 @@ function Schedule({ r }: { r: Result }) {
                 ))}
               </tr>
             ))}
+            {first.endurance &&
+              (
+                [
+                  ["capacityTB", "Capacity writes · TB/day"],
+                  ["capacityDwpd", "Capacity DWPD"],
+                  ["bufferTB", "Buffer writes · TB/day"],
+                  ["bufferDwpd", "Buffer DWPD"],
+                ] as const
+              )
+                .filter(([k]) => r.design.buffer || !k.startsWith("buffer"))
+                .map(([key, label]) => (
+                  <tr key={key}>
+                    <th>{label}</th>
+                    {r.years.map((y) => (
+                      <td key={y.year}>{pretty(y.endurance![key])}</td>
+                    ))}
+                  </tr>
+                ))}
             {r.design.jbod &&
               (
                 [
@@ -745,7 +885,15 @@ function FamilyComparison({ plan, other }: Pick<Props, "plan" | "other">) {
     </section>
   )
 }
-function Comparison({ plan, other, onPlan, results, navigate }: Props) {
+function Comparison({
+  plan,
+  other,
+  onPlan,
+  results,
+  navigate,
+  advanced,
+  openAdvanced,
+}: Props & { advanced: boolean; openAdvanced: () => void }) {
   const [cross, setCross] = useState(false)
   const [selected, setSelected] = useState("")
   const chosen =
@@ -759,36 +907,37 @@ function Comparison({ plan, other, onPlan, results, navigate }: Props) {
     <>
       <section className="panel inset">
         <div className="split">
-          <h2>Shared workload</h2>
-          <Button
-            size="sm"
-            variant="outline"
-            aria-expanded={cross}
-            onClick={() => setCross(!cross)}
-          >
-            {cross ? "Close SSD and HDD comparison" : "Compare SSD and HDD"}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => navigate("plan")}>
-            <SlidersHorizontal />
-            All inputs
-          </Button>
+          <h2>{advanced ? "Shared workload" : "Capacity and performance"}</h2>
+          <div className="actions">
+            <Button
+              size="sm"
+              variant="outline"
+              aria-expanded={cross}
+              onClick={() => setCross(!cross)}
+            >
+              {cross ? "Close SSD and HDD comparison" : "Compare SSD and HDD"}
+            </Button>
+            <Button size="sm" variant="outline" onClick={openAdvanced}>
+              <SlidersHorizontal />
+              Advanced inputs
+            </Button>
+          </div>
         </div>
-        <Basics plan={plan} onPlan={onPlan} />
-        {plan.family === "hdd" && (
-          <p>
-            Example costs and bandwidth. Check disk pricing, controller limits,
-            licenses and Internet charges in Shelves &amp; hosts.
-          </p>
+        {advanced ? (
+          <>
+            <Basics plan={plan} onPlan={onPlan} />
+            <div className="fine">
+              <TrendingUp size={15} />
+              <span>
+                {plan.settings.curve.length ? "Custom curve · " : ""}
+                {capacity(curve[0])} in year 1 → {capacity(curve.at(-1)!)} in
+                year {curve.length} · {pretty(plan.settings.iops)} random IOPS
+              </span>
+            </div>
+          </>
+        ) : (
+          <SimpleInputs plan={plan} onPlan={onPlan} />
         )}
-        <div className="fine">
-          <TrendingUp size={15} />
-          <span>
-            {" "}
-            {plan.settings.curve.length ? "Custom curve · " : ""}
-            {capacity(curve[0])} in year 1 → {capacity(curve.at(-1)!)} in year{" "}
-            {curve.length} · {pretty(plan.settings.iops)} random IOPS
-          </span>
-        </div>
       </section>
       {cross && <FamilyComparison plan={plan} other={other} />}
       <section className="panel rankings">
@@ -830,7 +979,10 @@ function Comparison({ plan, other, onPlan, results, navigate }: Props) {
               onClick={() => {
                 if (d.jbod) onPlan({ ...plan, selectedDesign: d.id })
                 else setSelected(d.id)
-                if (r.reason) navigate(d.jbod ? "summary" : "plan")
+                if (r.reason) {
+                  if (d.jbod) navigate("summary")
+                  else openAdvanced()
+                }
               }}
             >
               <span className="design">
@@ -844,7 +996,9 @@ function Comparison({ plan, other, onPlan, results, navigate }: Props) {
                   {d.model.server.driveAllocations.some(
                     (a) => a.role === "cache"
                   )
-                    ? " + cache"
+                    ? d.buffer
+                      ? " + write buffer"
+                      : " + cache"
                     : ""}
                 </small>
               </span>
@@ -1353,8 +1507,8 @@ function Audit({
       <section className="panel inset executive">
         <h2>{decisionText(results)}</h2>
         <p>
-          SNIA Storage TCO Lab · Plan v1 · USD · {curve.length} years ·{" "}
-          {capacity(curve[0])} → {capacity(curve.at(-1)!)} ·{" "}
+          SNIA Storage TCO Lab · Plan v{plan.version} · USD · {curve.length}{" "}
+          years · {capacity(curve[0])} → {capacity(curve.at(-1)!)} ·{" "}
           {plan.settings.read} GB/s · {plan.settings.discount}% discount rate
         </p>
         <div className="scroll">
@@ -1401,6 +1555,31 @@ function Audit({
             </tbody>
           </table>
         </div>
+        {plan.family === "ssd" && !!plan.settings.daily && (
+          <>
+            <h3>
+              Year 1 endurance · {pretty(plan.settings.daily)} TB/day from hosts
+            </h3>
+            {results.map(({ design, years }) => {
+              const e = years[0]?.endurance
+              return e ? (
+                <p key={design.id}>
+                  <b>{design.name}</b> · capacity {pretty(e.capacityDwpd)} of{" "}
+                  {design.dwpd} DWPD
+                  {design.buffer && (
+                    <>
+                      {" "}
+                      · buffer {pretty(e.bufferDwpd)} of {design.buffer.dwpd}{" "}
+                      DWPD · {design.buffer.copies} copies ·{" "}
+                      {design.buffer.destagePercent}% forwarded before
+                      protection
+                    </>
+                  )}
+                </p>
+              ) : null
+            })}
+          </>
+        )}
         {first && second && (
           <>
             <h3>
@@ -1584,7 +1763,13 @@ function Audit({
     </>
   )
 }
-function HddEditor({ section, plan, results, onPlan, navigate }: Props) {
+function HddEditor({
+  section,
+  plan,
+  results,
+  onPlan,
+  openAdvanced,
+}: Props & { openAdvanced: () => void }) {
   const result = selectedResult(plan, results)
   const d = result.design
   const last = result.years.at(-1)
@@ -1631,8 +1816,8 @@ function HddEditor({ section, plan, results, onPlan, navigate }: Props) {
               </span>
             </div>
           )}
-          <Button size="sm" variant="outline" onClick={() => navigate("plan")}>
-            All inputs
+          <Button size="sm" variant="outline" onClick={openAdvanced}>
+            Advanced inputs
           </Button>
         </div>
         {result.reason && <p role="status">{result.reason}</p>}
@@ -1668,7 +1853,8 @@ function HddEditor({ section, plan, results, onPlan, navigate }: Props) {
             {siteOverride && (
               <p>
                 Facility and Internet rates come from {plan.designs[0].name}.
-                Change shared pricing in All inputs to use this design’s rates.
+                Change shared pricing in Advanced inputs to use this design’s
+                rates.
               </p>
             )}
             {section === "workload" && (
@@ -1681,7 +1867,7 @@ function HddEditor({ section, plan, results, onPlan, navigate }: Props) {
                 {(settings.reduction > 0 || settings.utilization > 0) && (
                   <p>
                     Shared reduction or target fill overrides the corresponding
-                    design inputs. Review overrides in All inputs.
+                    design inputs. Review overrides in Advanced inputs.
                   </p>
                 )}
               </>
@@ -1702,6 +1888,11 @@ function HddEditor({ section, plan, results, onPlan, navigate }: Props) {
 }
 export function Planner(props: Props) {
   const { section, plan, navigate, results } = props
+  const [advanced, setAdvanced] = useState(false)
+  const openAdvanced = () => {
+    setAdvanced(true)
+    navigate("plan")
+  }
   const study = useMemo(
     () => (section === "explore" || section === "audit" ? explore(plan) : null),
     [plan, section]
@@ -1770,15 +1961,46 @@ export function Planner(props: Props) {
         ))}
       </nav>
       {section === "compare" ? (
-        <Comparison {...props} />
+        <Comparison
+          {...props}
+          advanced={advanced}
+          openAdvanced={openAdvanced}
+        />
       ) : section === "plan" ? (
-        <Configuration {...props} />
+        <>
+          <InputMode advanced={advanced} setAdvanced={setAdvanced} />
+          {advanced ? (
+            <Configuration {...props} />
+          ) : (
+            <section className="panel inset">
+              <h2>Capacity and performance</h2>
+              <SimpleInputs {...props} />
+              <p>
+                Use Advanced to{" "}
+                {plan.family === "hdd"
+                  ? "add shelves or edit hosts"
+                  : "add designs or model SSD endurance"}
+                , change the term or adjust costs.
+              </p>
+              <div className="fine" role="status">
+                {results[0].reason ? (
+                  "No design meets the current constraints."
+                ) : (
+                  <>
+                    Lowest estimated cost · {results[0].design.name}{" "}
+                    <b>{usd(results[0].unit, 2)} / TBe per month</b>
+                  </>
+                )}
+              </div>
+            </section>
+          )}
+        </>
       ) : section === "explore" ? (
         <Explorer {...props} study={study} />
       ) : section === "audit" ? (
         <Audit plan={plan} results={results} study={study} />
       ) : (
-        <HddEditor {...props} />
+        <HddEditor {...props} openAdvanced={openAdvanced} />
       )}
       {section === "plan" && (
         <div className="actions">

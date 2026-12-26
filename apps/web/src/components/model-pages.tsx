@@ -34,7 +34,12 @@ export function ModelPages(props: ModelPagesProps) {
 
   switch (props.activeSection) {
     case "drive":
-      return <DrivePage {...shared} />
+      return (
+        <DrivePage
+          {...shared}
+          onOpenServer={() => props.onSectionChange("server")}
+        />
+      )
     case "server":
       return <ServerPage {...shared} onSectionChange={props.onSectionChange} />
     case "cluster":

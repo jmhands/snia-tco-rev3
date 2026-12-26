@@ -340,8 +340,9 @@ export function OpexPage({
                 Discounted NPV TCO ({model.workload.termYears} yrs)
               </span>
               <span className="font-mono font-semibold">
-                {formatCompactCurrency(results.npvTco)} ·{" "}
-                {formatCurrency(results.npvPerEffectiveTBMonth, 2)} / TBe / mo
+                {formatCompactCurrency(results.npvTco)}
+                {results.capacityDriveCount > 0 &&
+                  ` · ${formatCurrency(results.npvPerEffectiveTBMonth, 2)} / TBe / mo`}
               </span>
             </CardFooter>
           </Card>

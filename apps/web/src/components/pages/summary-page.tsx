@@ -85,6 +85,7 @@ import {
   formatPower,
   formatThroughput,
   normalizeModelToTargetTBe,
+  solveServerCountForTargetTBe,
   type SavedScenario,
   type SectionId,
   type TcoModel,
@@ -151,7 +152,15 @@ export function SummaryPage({
   onModelChange: (model: TcoModel) => void
   onSectionChange: (section: SectionId) => void
 }) {
-  const [normalizeComparison, setNormalizeComparison] = useState(false)
+  const [requested, setNormalizeComparison] = useState(false)
+  const hasCapacity = results.capacityDriveCount > 0
+  const canSize =
+    comparisonScenario &&
+    solveServerCountForTargetTBe(
+      comparisonScenario.model,
+      results.effectiveCapacityTB
+    ).feasible
+  const normalizeComparison = Boolean(requested && canSize)
   const termMonths = model.workload.termYears * 12
 
   const comparisonModel = useMemo(() => {
@@ -160,17 +169,31 @@ export function SummaryPage({
       return comparisonScenario.model
     }
     return normalizeModelToTargetTBe(
-      comparisonScenario.model,
+      {
+        ...comparisonScenario.model,
+        workload: {
+          ...comparisonScenario.model.workload,
+          termYears: model.workload.termYears,
+        },
+      },
       results.effectiveCapacityTB
     )
-  }, [comparisonScenario, normalizeComparison, results.effectiveCapacityTB])
+  }, [
+    comparisonScenario,
+    normalizeComparison,
+    results.effectiveCapacityTB,
+    model.workload.termYears,
+  ])
 
   const comparisonResults = useMemo(
     () => (comparisonModel ? calculateTco(comparisonModel) : null),
     [comparisonModel]
   )
 
-  const sensitivityData = useMemo(() => calculateSensitivity(model), [model])
+  const sensitivityData = useMemo(
+    () => (hasCapacity ? calculateSensitivity(model) : []),
+    [hasCapacity, model]
+  )
 
   const discountRatePercent = model.opex.discountRatePercent ?? 0
   const residualValuePercent = model.opex.residualValuePercent ?? 0
@@ -178,15 +201,15 @@ export function SummaryPage({
   const protectionLayout = getProtectionLayout(
     model.workload.protectionScheme,
     model.workload.dataShards,
-    model.workload.parityShards
+    model.workload.parityShards,
+    model.cluster.serverCount
   )
-  const durabilityDrives = results.capacityDriveCount || results.totalDrives
   const durability = calculateDurability(
     protectionLayout,
     results.weightedAfrPercent / 100,
     model.workload.rebuildTimeHours,
     {
-      totalDrives: durabilityDrives,
+      totalDrives: results.capacityDriveCount,
       serverCount: model.cluster.serverCount,
       failureDomain: model.workload.failureDomain ?? "drive",
     }
@@ -197,7 +220,8 @@ export function SummaryPage({
     const layout = getProtectionLayout(
       comparisonModel.workload.protectionScheme,
       comparisonModel.workload.dataShards,
-      comparisonModel.workload.parityShards
+      comparisonModel.workload.parityShards,
+      comparisonModel.cluster.serverCount
     )
     return calculateDurability(
       layout,
@@ -216,7 +240,7 @@ export function SummaryPage({
     model.cluster.switchCount < results.minimumSwitchCount
   const hasComparisonTermMismatch = Boolean(
     comparisonModel &&
-      comparisonModel.workload.termYears !== model.workload.termYears
+    comparisonModel.workload.termYears !== model.workload.termYears
   )
 
   const tcoMixData = results.categories.map((category) => ({
@@ -264,12 +288,13 @@ export function SummaryPage({
   const tcoDelta = comparisonResults
     ? formatDeltaPercent(results.tco, comparisonResults.tco, true)
     : null
+  const comparisonUnit = comparisonResults
+    ? normalizeComparison
+      ? comparisonResults.tco / (results.effectiveCapacityTB * termMonths)
+      : comparisonResults.tcoPerEffectiveTBMonth
+    : 0
   const unitCostDelta = comparisonResults
-    ? formatDeltaPercent(
-        results.tcoPerEffectiveTBMonth,
-        comparisonResults.tcoPerEffectiveTBMonth,
-        true
-      )
+    ? formatDeltaPercent(results.tcoPerEffectiveTBMonth, comparisonUnit, true)
     : null
   const capacityDelta = comparisonResults
     ? formatDeltaPercent(
@@ -318,7 +343,8 @@ export function SummaryPage({
               <SparklesIcon data-icon="inline-start" />
               SNIA 2.0 model · enhanced
             </Badge>
-            {results.nvmeDriveCount > 0 && results.hddDriveCount > 0 ? (
+            {!results.totalDrives ? null : results.nvmeDriveCount > 0 &&
+              results.hddDriveCount > 0 ? (
               <Badge variant="secondary">Hybrid NVMe + HDD</Badge>
             ) : results.hddDriveCount > 0 ? (
               <Badge variant="secondary">Enterprise HDD</Badge>
@@ -343,7 +369,7 @@ export function SummaryPage({
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <Button onClick={() => onSectionChange("drive")}>
-              Tune the model
+              {hasCapacity ? "Tune the model" : "Configure drives"}
               <ArrowRightIcon data-icon="inline-end" />
             </Button>
             {onSaveScenario ? (
@@ -352,7 +378,7 @@ export function SummaryPage({
                 Save scenario
               </Button>
             ) : null}
-            {scenarios.length && onCompareScenario ? (
+            {hasCapacity && scenarios.length && onCompareScenario ? (
               <DropdownMenu>
                 <DropdownMenuTrigger render={<Button variant="outline" />}>
                   <GitCompareArrowsIcon data-icon="inline-start" />
@@ -400,7 +426,11 @@ export function SummaryPage({
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : null}
-            <Button variant="outline" onClick={copyMarkdownReport}>
+            <Button
+              variant="outline"
+              disabled={!hasCapacity}
+              onClick={copyMarkdownReport}
+            >
               <CopyIcon data-icon="inline-start" />
               Copy Markdown
             </Button>
@@ -418,10 +448,9 @@ export function SummaryPage({
         </div>
       </div>
 
-      {results.totalDrives === 0 ||
-      isSwitchUnderprovisioned ||
+      {isSwitchUnderprovisioned ||
       results.isLinkSpeedMismatch ||
-      !durability.isTopologyValid ? (
+      (hasCapacity && !durability.isTopologyValid) ? (
         <Card className="border-amber-500/40 bg-amber-500/5">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
@@ -434,21 +463,6 @@ export function SummaryPage({
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2 text-xs">
-            {results.totalDrives === 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/80 p-2.5">
-                <span>
-                  No drives are currently assigned to the storage server design
-                  (0 TB raw capacity).
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onSectionChange("server")}
-                >
-                  Configure server drives
-                </Button>
-              </div>
-            ) : null}
             {results.isLinkSpeedMismatch ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/80 p-2.5">
                 <span>
@@ -499,7 +513,9 @@ export function SummaryPage({
                 </Button>
               </div>
             ) : null}
-            {!durability.isTopologyValid && durability.topologyWarning ? (
+            {hasCapacity &&
+            !durability.isTopologyValid &&
+            durability.topologyWarning ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/80 p-2.5">
                 <span>{durability.topologyWarning}</span>
                 <Button
@@ -548,11 +564,17 @@ export function SummaryPage({
         />
         <SummaryMetric
           label="Cost / effective TB / mo"
-          value={formatCurrency(results.tcoPerEffectiveTBMonth, 2)}
+          value={
+            hasCapacity
+              ? formatCurrency(results.tcoPerEffectiveTBMonth, 2)
+              : "—"
+          }
           hint={
-            discountRatePercent > 0 || residualValuePercent > 0
-              ? `NPV: ${formatCurrency(results.npvPerEffectiveTBMonth, 2)} / TBe / mo (${formatCurrency(results.tcoPerEffectiveTB, 2)} nominal term).`
-              : `${formatCurrency(results.tcoPerEffectiveTB, 2)} per effective TB across the full term.`
+            !hasCapacity
+              ? "Unit costs appear once the capacity pool is configured."
+              : discountRatePercent > 0 || residualValuePercent > 0
+                ? `NPV: ${formatCurrency(results.npvPerEffectiveTBMonth, 2)} / TBe / mo (${formatCurrency(results.tcoPerEffectiveTB, 2)} nominal term).`
+                : `${formatCurrency(results.tcoPerEffectiveTB, 2)} per effective TB across the full term.`
           }
           deltaBadge={
             unitCostDelta ? (
@@ -566,7 +588,7 @@ export function SummaryPage({
         <SummaryMetric
           label="Average IT power"
           value={formatPower(results.averageItPowerWatts)}
-          hint={`${Math.round(results.annualEnergyKwh).toLocaleString()} kWh annually · ${results.wattsPerEffectiveTB.toFixed(2)} W / TBe.`}
+          hint={`${Math.round(results.annualEnergyKwh).toLocaleString()} kWh annually${hasCapacity ? ` · ${results.wattsPerEffectiveTB.toFixed(2)} W / TBe` : ""}.`}
           deltaBadge={
             powerDelta ? (
               <Badge variant={powerDelta.variant} className="font-mono">
@@ -588,7 +610,7 @@ export function SummaryPage({
             <CardDescription>
               {comparisonScenario.description}
               {normalizeComparison
-                ? ` · Scaled to ${comparisonModel.cluster.serverCount} nodes to match active utilized TBe.`
+                ? ` · Scaled to ${comparisonModel.cluster.serverCount} nodes for the active term. Capacity above demand: ${formatEffectiveCapacity(Math.max(0, comparisonResults.effectiveCapacityTB - results.effectiveCapacityTB))}. Unit costs use the active demand.`
                 : ""}
             </CardDescription>
             <CardAction>
@@ -596,13 +618,16 @@ export function SummaryPage({
                 <Button
                   size="sm"
                   variant={normalizeComparison ? "default" : "outline"}
+                  disabled={!canSize}
                   onClick={() => setNormalizeComparison((prev) => !prev)}
-                  title="Auto-scale comparison baseline server count to match the active model's effective capacity"
+                  title="Auto-scale comparison baseline server count to meet the active demand"
                 >
                   <ScaleIcon data-icon="inline-start" />
                   {normalizeComparison
-                    ? "Normalized to equal TBe"
-                    : "Normalize to equal TBe"}
+                    ? "Sized to demand"
+                    : canSize
+                      ? "Size to demand"
+                      : "Cannot size to demand"}
                 </Button>
                 {onLoadScenario ? (
                   <Button
@@ -682,15 +707,14 @@ export function SummaryPage({
                       ]
                     : []),
                   {
-                    label: "Cost / effective TB / month",
+                    label: normalizeComparison
+                      ? "Cost / demanded TBe / month"
+                      : "Cost / effective TB / month",
                     current: formatCurrency(results.tcoPerEffectiveTBMonth, 2),
-                    base: formatCurrency(
-                      comparisonResults.tcoPerEffectiveTBMonth,
-                      2
-                    ),
+                    base: formatCurrency(comparisonUnit, 2),
                     delta: formatDeltaPercent(
                       results.tcoPerEffectiveTBMonth,
-                      comparisonResults.tcoPerEffectiveTBMonth,
+                      comparisonUnit,
                       true
                     ),
                   },
@@ -806,147 +830,156 @@ export function SummaryPage({
         </Card>
       ) : null}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Performance & efficiency envelope</CardTitle>
-          <CardDescription>
-            Compare flash vs. HDD throughput, IOPS density, and power efficiency
-            alongside $/TBe/month economics.
-          </CardDescription>
-          <CardAction>
-            <Badge variant="outline" className="font-mono">
-              {results.wattsPerEffectiveTB.toFixed(2)} W / TBe
-            </Badge>
-          </CardAction>
-        </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Card size="sm" className="bg-muted/20">
+      {hasCapacity && (
+        <>
+          <Card>
             <CardHeader>
-              <CardDescription>Effective read bandwidth</CardDescription>
-              <CardTitle className="font-mono text-xl">
-                {formatThroughput(results.effectiveClusterBandwidthGBps)}
-              </CardTitle>
+              <CardTitle>Performance & efficiency envelope</CardTitle>
+              <CardDescription>
+                Compare capacity-tier throughput, IOPS density, and power
+                efficiency alongside $/TBe/month economics.
+              </CardDescription>
+              <CardAction>
+                <Badge variant="outline" className="font-mono">
+                  {results.wattsPerEffectiveTB.toFixed(2)} W / TBe
+                </Badge>
+              </CardAction>
             </CardHeader>
-            <CardContent className="font-mono text-[0.625rem] text-muted-foreground">
-              Media: {formatThroughput(results.aggregateMediaReadGBps)} ·
-              Fabric: {formatThroughput(results.aggregateHostBandwidthGbps / 8)}
-            </CardContent>
-          </Card>
-          <Card size="sm" className="bg-muted/20">
-            <CardHeader>
-              <CardDescription>Aggregate media write</CardDescription>
-              <CardTitle className="font-mono text-xl">
-                {formatThroughput(results.aggregateMediaWriteGBps)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="font-mono text-[0.625rem] text-muted-foreground">
-              {formatCurrency(results.costPerGBpsRead)} TCO / GB/s read
-            </CardContent>
-          </Card>
-          <Card size="sm" className="bg-muted/20">
-            <CardHeader>
-              <CardDescription>Cluster random IOPS</CardDescription>
-              <CardTitle className="font-mono text-xl">
-                {formatIops(results.aggregateRandomIops)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="font-mono text-[0.625rem] text-muted-foreground">
-              {Math.round(results.iopsPerEffectiveTB).toLocaleString()} IOPS /
-              TBe
-            </CardContent>
-          </Card>
-          <Card size="sm" className="bg-muted/20">
-            <CardHeader>
-              <CardDescription>Rack & power efficiency</CardDescription>
-              <CardTitle className="font-mono text-xl">
-                {results.wattsPerEffectiveTB.toFixed(2)} W/TBe
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="font-mono text-[0.625rem] text-muted-foreground">
-              {formatEffectiveCapacity(
-                results.effectiveCapacityTB / results.rackCount
-              )}{" "}
-              / rack · {results.rackLimitingFactor === "power" ? "Power" : "RU"}{" "}
-              limited
-            </CardContent>
-          </Card>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Cost per effective TB breakdown</CardTitle>
-          <CardDescription>
-            Hardware CapEx is straight-line depreciated across the deployment
-            term, with OpEx and software shown separately.
-          </CardDescription>
-          <CardAction>
-            <Badge variant="secondary">
-              {formatCurrency(results.tcoPerEffectiveTBMonth, 2)} / TBe / mo
-            </Badge>
-          </CardAction>
-        </CardHeader>
-        <CardContent className="grid gap-3 lg:grid-cols-3">
-          {costPerEffectiveTbBreakdown.map((category) => {
-            const totalBasis =
-              residualValuePercent > 0 ? results.netTco : results.tco
-            const share = totalBasis ? (category.total / totalBasis) * 100 : 0
-            const termCostPerEffectiveTb = results.effectiveCapacityTB
-              ? category.total / results.effectiveCapacityTB
-              : 0
-
-            return (
-              <Card size="sm" key={category.key}>
+            <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <Card size="sm" className="bg-muted/20">
                 <CardHeader>
-                  <CardTitle>{category.label}</CardTitle>
-                  <CardDescription>{category.description}</CardDescription>
-                  <CardAction>
-                    <Badge variant="outline">{share.toFixed(0)}%</Badge>
-                  </CardAction>
+                  <CardDescription>Effective read bandwidth</CardDescription>
+                  <CardTitle className="font-mono text-xl">
+                    {formatThroughput(results.effectiveClusterBandwidthGBps)}
+                  </CardTitle>
                 </CardHeader>
-                <CardContent className="flex flex-col gap-3">
-                  <div className="flex items-end justify-between gap-3">
-                    <span className="font-mono text-2xl font-semibold tracking-tight">
-                      {formatCurrency(category.perEffectiveTbMonth, 2)}
-                    </span>
-                    <span className="pb-1 text-[0.625rem] text-muted-foreground">
-                      / TBe / month
-                    </span>
-                  </div>
-                  <Progress
-                    value={share}
-                    aria-label={`${category.label} share of total cost`}
-                  />
+                <CardContent className="font-mono text-[0.625rem] text-muted-foreground">
+                  Media: {formatThroughput(results.aggregateMediaReadGBps)} ·
+                  Fabric:{" "}
+                  {formatThroughput(results.aggregateHostBandwidthGbps / 8)}
                 </CardContent>
-                <CardFooter className="flex-wrap justify-between gap-2 border-t text-[0.625rem] text-muted-foreground">
-                  <span>
-                    {formatCurrency(termCostPerEffectiveTb, 2)} / TBe over term
-                  </span>
-                  <span className="font-mono">
-                    {formatCompactCurrency(category.total)} total
-                  </span>
-                </CardFooter>
               </Card>
-            )
-          })}
-        </CardContent>
-        <CardFooter className="flex-wrap justify-between gap-2 border-t">
-          <span className="text-muted-foreground">
-            {residualValuePercent > 0
-              ? "Net depreciated hardware CapEx + OpEx + software"
-              : "Depreciated hardware CapEx + OpEx + software"}
-          </span>
-          <span className="font-mono font-semibold">
-            {formatCurrency(
-              effectiveCapexPerTbMonth +
-                results.operationsPerEffectiveTBMonth +
-                results.softwarePerEffectiveTBMonth,
-              2
-            )}{" "}
-            / TBe / month
-          </span>
-        </CardFooter>
-      </Card>
+              <Card size="sm" className="bg-muted/20">
+                <CardHeader>
+                  <CardDescription>Aggregate media write</CardDescription>
+                  <CardTitle className="font-mono text-xl">
+                    {formatThroughput(results.aggregateMediaWriteGBps)}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="font-mono text-[0.625rem] text-muted-foreground">
+                  {formatCurrency(results.costPerGBpsRead)} TCO / GB/s read
+                </CardContent>
+              </Card>
+              <Card size="sm" className="bg-muted/20">
+                <CardHeader>
+                  <CardDescription>Cluster random IOPS</CardDescription>
+                  <CardTitle className="font-mono text-xl">
+                    {formatIops(results.aggregateRandomIops)}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="font-mono text-[0.625rem] text-muted-foreground">
+                  {Math.round(results.iopsPerEffectiveTB).toLocaleString()} IOPS
+                  / TBe
+                </CardContent>
+              </Card>
+              <Card size="sm" className="bg-muted/20">
+                <CardHeader>
+                  <CardDescription>Rack & power efficiency</CardDescription>
+                  <CardTitle className="font-mono text-xl">
+                    {results.wattsPerEffectiveTB.toFixed(2)} W/TBe
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="font-mono text-[0.625rem] text-muted-foreground">
+                  {formatEffectiveCapacity(
+                    results.effectiveCapacityTB / results.rackCount
+                  )}{" "}
+                  / rack ·{" "}
+                  {results.rackLimitingFactor === "power" ? "Power" : "RU"}{" "}
+                  limited
+                </CardContent>
+              </Card>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Cost per effective TB breakdown</CardTitle>
+              <CardDescription>
+                Hardware CapEx is straight-line depreciated across the
+                deployment term, with OpEx and software shown separately.
+              </CardDescription>
+              <CardAction>
+                <Badge variant="secondary">
+                  {formatCurrency(results.tcoPerEffectiveTBMonth, 2)} / TBe / mo
+                </Badge>
+              </CardAction>
+            </CardHeader>
+            <CardContent className="grid gap-3 lg:grid-cols-3">
+              {costPerEffectiveTbBreakdown.map((category) => {
+                const totalBasis =
+                  residualValuePercent > 0 ? results.netTco : results.tco
+                const share = totalBasis
+                  ? (category.total / totalBasis) * 100
+                  : 0
+                const termCostPerEffectiveTb = results.effectiveCapacityTB
+                  ? category.total / results.effectiveCapacityTB
+                  : 0
+
+                return (
+                  <Card size="sm" key={category.key}>
+                    <CardHeader>
+                      <CardTitle>{category.label}</CardTitle>
+                      <CardDescription>{category.description}</CardDescription>
+                      <CardAction>
+                        <Badge variant="outline">{share.toFixed(0)}%</Badge>
+                      </CardAction>
+                    </CardHeader>
+                    <CardContent className="flex flex-col gap-3">
+                      <div className="flex items-end justify-between gap-3">
+                        <span className="font-mono text-2xl font-semibold tracking-tight">
+                          {formatCurrency(category.perEffectiveTbMonth, 2)}
+                        </span>
+                        <span className="pb-1 text-[0.625rem] text-muted-foreground">
+                          / TBe / month
+                        </span>
+                      </div>
+                      <Progress
+                        value={share}
+                        aria-label={`${category.label} share of total cost`}
+                      />
+                    </CardContent>
+                    <CardFooter className="flex-wrap justify-between gap-2 border-t text-[0.625rem] text-muted-foreground">
+                      <span>
+                        {formatCurrency(termCostPerEffectiveTb, 2)} / TBe over
+                        term
+                      </span>
+                      <span className="font-mono">
+                        {formatCompactCurrency(category.total)} total
+                      </span>
+                    </CardFooter>
+                  </Card>
+                )
+              })}
+            </CardContent>
+            <CardFooter className="flex-wrap justify-between gap-2 border-t">
+              <span className="text-muted-foreground">
+                {residualValuePercent > 0
+                  ? "Net depreciated hardware CapEx + OpEx + software"
+                  : "Depreciated hardware CapEx + OpEx + software"}
+              </span>
+              <span className="font-mono font-semibold">
+                {formatCurrency(
+                  effectiveCapexPerTbMonth +
+                    results.operationsPerEffectiveTBMonth +
+                    results.softwarePerEffectiveTBMonth,
+                  2
+                )}{" "}
+                / TBe / month
+              </span>
+            </CardFooter>
+          </Card>
+        </>
+      )}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.6fr)]">
         <Card>
@@ -1093,7 +1126,8 @@ export function SummaryPage({
             </CardTitle>
             <CardDescription>
               Change in $/TBe/month when each assumption shifts ±20% around the
-              current baseline ({formatCurrency(results.tcoPerEffectiveTBMonth, 2)}
+              current baseline (
+              {formatCurrency(results.tcoPerEffectiveTBMonth, 2)}
               /TBe/mo), ranked by largest impact.
             </CardDescription>
             <CardAction>

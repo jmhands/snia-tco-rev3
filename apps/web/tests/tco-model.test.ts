@@ -127,10 +127,7 @@ describe("SNIA TCO Model & Durability Engine", () => {
       results.hardwareCapex * 0.1,
       2
     )
-    expect(results.netHardwareCapex).toBeCloseTo(
-      results.hardwareCapex * 0.9,
-      2
-    )
+    expect(results.netHardwareCapex).toBeCloseTo(results.hardwareCapex * 0.9, 2)
     expect(results.npvTco).toBeLessThan(results.tco)
     expect(results.npvPerEffectiveTBMonth).toBeLessThan(
       results.tcoPerEffectiveTBMonth
@@ -166,7 +163,10 @@ describe("SNIA TCO Model & Durability Engine", () => {
       )
     }
 
-    const report = buildMarkdownReport(DEFAULT_MODEL, calculateTco(DEFAULT_MODEL))
+    const report = buildMarkdownReport(
+      DEFAULT_MODEL,
+      calculateTco(DEFAULT_MODEL)
+    )
     expect(report).toContain("# SNIA Storage TCO Lab — Executive Summary")
     expect(report).toContain("Cost / Effective TB / Month")
   })
@@ -187,7 +187,7 @@ describe("SNIA TCO Model & Durability Engine", () => {
     expect(Number.isFinite(results.iopsPerEffectiveTB)).toBe(true)
   })
 
-  it("validates all 4 built-in reference scenarios produce valid, finite TCO results", () => {
+  it("validates all built-in reference scenarios produce valid, finite TCO results", () => {
     for (const scenario of REFERENCE_SCENARIOS) {
       const results = calculateTco(scenario.model)
       expect(results.effectiveCapacityTB).toBeGreaterThan(0)

@@ -1,3 +1,4 @@
+import { lastCapacity } from "@/lib/drive-tiers"
 import { useState } from "react"
 import {
   ChevronDownIcon,
@@ -101,10 +102,12 @@ export function DrivePage({
   model,
   results,
   onModelChange,
+  onOpenServer,
 }: {
   model: TcoModel
   results: TcoResults
   onModelChange: (model: TcoModel) => void
+  onOpenServer: () => void
 }) {
   const [selectedDriveId, setSelectedDriveId] = useState<string | null>(
     model.drives[0]?.id ?? null
@@ -171,7 +174,7 @@ export function DrivePage({
   }
 
   const addDriveFromPreset = (preset: DrivePreset) => {
-    const id = `${preset.presetKey}-${Date.now()}`
+    const id = `${preset.presetKey}-${crypto.randomUUID()}`
     const duplicateCount = model.drives.filter((drive) =>
       drive.name.startsWith(preset.name)
     ).length
@@ -212,6 +215,7 @@ export function DrivePage({
   }
 
   const deleteDrive = (driveId: string) => {
+    if (lastCapacity(model, driveId)) return
     const remainingDrives = model.drives.filter((drive) => drive.id !== driveId)
     const remainingAllocations = model.server.driveAllocations.filter(
       (allocation) => allocation.driveId !== driveId
@@ -327,7 +331,8 @@ export function DrivePage({
               <CardTitle>Drive library</CardTitle>
               <CardDescription>
                 Create NVMe SSD and Hard Drive (HDD) profiles here, then combine
-                any mix of them in Server Config.
+                any mix of them in Server Config. Assign another capacity
+                profile before deleting the last one.
               </CardDescription>
               <CardAction>
                 <Badge variant="secondary">
@@ -337,6 +342,28 @@ export function DrivePage({
               </CardAction>
             </CardHeader>
             <CardContent>
+              {!results.capacityDriveCount && (
+                <div
+                  role="status"
+                  className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm"
+                >
+                  <div className="min-w-48 flex-1">
+                    <strong>Capacity drives required</strong>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {results.cacheDriveCount
+                        ? "Cache and metadata drives add cost without providing usable capacity. Assign a drive to the capacity pool to see unit costs."
+                        : model.drives.length
+                          ? "Assign a drive profile to the capacity pool in Server config to see unit costs."
+                          : "Add a media profile to start a capacity pool."}
+                    </p>
+                  </div>
+                  {model.drives.length > 0 && (
+                    <Button size="sm" variant="outline" onClick={onOpenServer}>
+                      Open Server config
+                    </Button>
+                  )}
+                </div>
+              )}
               {model.drives.length ? (
                 <Table>
                   <TableHeader>
@@ -414,6 +441,7 @@ export function DrivePage({
                                 variant="ghost"
                                 aria-label={`Delete ${drive.name}`}
                                 title={`Delete ${drive.name}`}
+                                disabled={lastCapacity(model, drive.id)}
                                 onClick={() => deleteDrive(drive.id)}
                               >
                                 <Trash2Icon data-icon="inline-start" />
@@ -475,6 +503,7 @@ export function DrivePage({
                       variant="ghost"
                       title={`Delete ${selectedDrive.name}`}
                       aria-label={`Delete ${selectedDrive.name}`}
+                      disabled={lastCapacity(model, selectedDrive.id)}
                       onClick={() => deleteDrive(selectedDrive.id)}
                     >
                       <Trash2Icon data-icon="inline-start" />
@@ -508,8 +537,7 @@ export function DrivePage({
                         value={[selectedDrive.medium]}
                         onValueChange={(values) => {
                           const nextMedium = values[0] as
-                            | DriveMedium
-                            | undefined
+                            DriveMedium | undefined
                           if (nextMedium) {
                             switchDriveMedium(nextMedium)
                           }
@@ -641,9 +669,7 @@ export function DrivePage({
                       min={50}
                       max={selectedDrive.medium === "HDD" ? 1000 : 20000}
                       step={selectedDrive.medium === "HDD" ? 10 : 100}
-                      formatValue={(value) =>
-                        `${value.toLocaleString()} MB/s`
-                      }
+                      formatValue={(value) => `${value.toLocaleString()} MB/s`}
                       onChange={(readMBps) => updateDrive({ readMBps })}
                     />
                     <SliderField
@@ -653,9 +679,7 @@ export function DrivePage({
                       min={50}
                       max={selectedDrive.medium === "HDD" ? 1000 : 15000}
                       step={selectedDrive.medium === "HDD" ? 10 : 100}
-                      formatValue={(value) =>
-                        `${value.toLocaleString()} MB/s`
-                      }
+                      formatValue={(value) => `${value.toLocaleString()} MB/s`}
                       onChange={(writeMBps) => updateDrive({ writeMBps })}
                     />
                     <SliderField

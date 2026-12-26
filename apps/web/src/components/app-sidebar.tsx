@@ -1,6 +1,11 @@
+import type { Result } from "@/lib/lifecycle"
 import type { ComponentType } from "react"
 import {
   BoxesIcon,
+  SlidersHorizontal,
+  GitCompareArrows,
+  ChartSpline,
+  FileChartColumn,
   ChartNoAxesCombinedIcon,
   CircuitBoardIcon,
   DatabaseIcon,
@@ -27,6 +32,7 @@ import {
 } from "@workspace/ui/components/sidebar"
 
 import {
+  HDD_SECTION_LABELS,
   formatCurrency,
   formatEffectiveCapacity,
   type SectionId,
@@ -57,12 +63,14 @@ function NavigationGroup({
   items,
   activeSection,
   summaryValue,
+  hdd = false,
   onSectionChange,
 }: {
   label: string
   items: NavigationItem[]
   activeSection: SectionId
-  summaryValue: number
+  summaryValue?: number
+  hdd?: boolean
   onSectionChange: (section: SectionId) => void
 }) {
   return (
@@ -74,19 +82,26 @@ function NavigationGroup({
         <SidebarMenu>
           {items.map((item) => {
             const Icon = item.icon
+            const title = hdd ? HDD_SECTION_LABELS[item.id] : item.label
 
             return (
               <SidebarMenuItem key={item.id}>
                 <SidebarMenuButton
                   isActive={activeSection === item.id}
-                  tooltip={item.label}
+                  tooltip={title}
                   onClick={() => onSectionChange(item.id)}
                 >
                   <Icon />
-                  <span>{item.label}</span>
+                  <span>{title}</span>
                 </SidebarMenuButton>
-                {item.id === "summary" ? (
-                  <SidebarMenuBadge title="Cost per utilized effective TB per month">
+                {item.id === "summary" && summaryValue !== undefined ? (
+                  <SidebarMenuBadge
+                    title={
+                      hdd
+                        ? "Cost per demanded effective TB per month"
+                        : "Cost per utilized effective TB per month"
+                    }
+                  >
                     {formatCurrency(summaryValue, 2)}/TBe
                   </SidebarMenuBadge>
                 ) : null}
@@ -100,6 +115,8 @@ function NavigationGroup({
 }
 
 export function AppSidebar({
+  planning,
+  hddResult,
   activeSection,
   onSectionChange,
   tcoResults,
@@ -107,8 +124,32 @@ export function AppSidebar({
 }: Omit<React.ComponentProps<typeof Sidebar>, "results"> & {
   activeSection: SectionId
   onSectionChange: (section: SectionId) => void
+  planning: boolean
+  hddResult?: Result
   tcoResults: TcoResults
 }) {
+  const hdd = !!hddResult
+  const last = hddResult?.years.at(-1)
+  const summaryValue = hddResult
+    ? last
+      ? hddResult.unit
+      : undefined
+    : tcoResults.capacityDriveCount
+      ? tcoResults.tcoPerEffectiveTBMonth
+      : undefined
+  const name = hddResult?.design.name ?? "Calculator"
+  const racks = last?.racks ?? tcoResults.rackCount
+  const detail =
+    !hdd && !tcoResults.capacityDriveCount
+      ? "Choose capacity drives"
+      : hdd && !last
+        ? "Check constraints"
+        : formatEffectiveCapacity(
+            last?.capacity ?? tcoResults.effectiveCapacityTB
+          ) +
+          " · " +
+          racks +
+          (racks === 1 ? " rack" : " racks")
   const { isMobile, setOpenMobile } = useSidebar()
   const changeSection = (section: SectionId) => {
     onSectionChange(section)
@@ -125,8 +166,8 @@ export function AppSidebar({
             <SidebarMenuButton
               size="lg"
               tooltip="SNIA TCO Lab"
-              isActive={activeSection === "summary"}
-              onClick={() => changeSection("summary")}
+              isActive={activeSection === (planning ? "compare" : "summary")}
+              onClick={() => changeSection(planning ? "compare" : "summary")}
               className="h-14 group-data-[collapsible=icon]:h-8"
             >
               <span className="relative flex h-11 w-full min-w-0 items-center overflow-hidden rounded-md bg-sidebar-primary-foreground px-3 shadow-sm ring-1 ring-sidebar-border group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-1!">
@@ -159,41 +200,62 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
+        {planning && (
+          <NavigationGroup
+            label={hdd ? "HDD · JBOD planner" : "SSD · NVMe planner"}
+            items={[
+              {
+                id: "compare",
+                label: "Compare designs",
+                icon: GitCompareArrows,
+              },
+              {
+                id: "plan",
+                label: hdd ? "Shelves & hosts" : "Plan inputs",
+                icon: SlidersHorizontal,
+              },
+              { id: "explore", label: "Break-even", icon: ChartSpline },
+              { id: "audit", label: "Decision report", icon: FileChartColumn },
+            ]}
+            activeSection={activeSection}
+            onSectionChange={changeSection}
+          />
+        )}
         <NavigationGroup
-          label="Build"
+          label={
+            hdd ? "Design editor" : planning ? "Calculator · Build" : "Build"
+          }
           items={buildItems}
+          hdd={hdd}
           activeSection={activeSection}
-          summaryValue={tcoResults.tcoPerEffectiveTBMonth}
           onSectionChange={changeSection}
         />
         <NavigationGroup
-          label="Economics"
+          label={planning && !hdd ? "Calculator · Economics" : "Economics"}
           items={economicsItems}
+          hdd={hdd}
           activeSection={activeSection}
-          summaryValue={tcoResults.tcoPerEffectiveTBMonth}
+          summaryValue={summaryValue}
           onSectionChange={changeSection}
         />
       </SidebarContent>
-
       <SidebarFooter className="p-2">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
               size="lg"
               variant="outline"
-              tooltip={`${formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} utilized effective capacity`}
+              tooltip={name + " · " + detail}
               onClick={() => changeSection("summary")}
             >
               <BoxesIcon />
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="flex items-center gap-2 font-medium">
-                  Live model
-                  <Badge variant="secondary">Synced</Badge>
+                  <span className="truncate">{name}</span>
+                  <Badge variant="secondary">{hdd ? "HDD" : "Synced"}</Badge>
                 </span>
                 <span className="truncate font-mono text-[0.625rem] text-sidebar-foreground/60">
-                  {formatEffectiveCapacity(tcoResults.effectiveCapacityTB)} ·{" "}
-                  {tcoResults.rackCount} rack
-                  {tcoResults.rackCount === 1 ? "" : "s"}
+                  {detail}
                 </span>
               </span>
             </SidebarMenuButton>

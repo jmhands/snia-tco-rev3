@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <code>Rev 1 candidate</code> · <code>React 19</code> · <code>TypeScript</code> · <code>Vite</code> · <code>shadcn/ui</code> · <code>Tailwind CSS</code>
+  <code>Planner v2</code> · <code>React 19</code> · <code>TypeScript</code> · <code>Vite</code> · <code>shadcn/ui</code> · <code>Tailwind CSS</code>
 </p>
 
 <p align="center">
@@ -23,7 +23,17 @@
 
 Storage TCO Lab turns drive, server, cluster, protection, software, and operating assumptions into a single auditable total cost of ownership model. It is based on the structure of the SNIA Storage TCO 2.0 model and extends it with modern NVMe, 800G fabric, colocation, licensing, data-reduction, and durability controls.
 
-The application is designed for fast scenario work: nearly every numeric assumption is a slider, derived values update immediately, configurations persist in the browser, and the final cost ledger can be exported to CSV.
+**Calculator** opens on **TCO summary**. Use **Build** and **Economics** in the sidebar to edit one fixed configuration. The calculator supports NVMe, HDD and hybrid scenarios. In **Server config**, choose **Cache / Metadata** on the last capacity profile to split its drives between tiers. Keep at least one capacity drive. If an older scenario has only cache drives, select **Capacity pool** on one profile to restore unit costs.
+
+Open **Planner** to compare designs. Select **SSD · NVMe** or **HDD · JBOD**. Each planner keeps its own workload, designs and report. **Compare SSD and HDD** temporarily ranks both sets under one workload and site. **Simple** starts with year-one effective TB, peak read GB/s and random IOPS. Use zero for either performance target to skip it. **Advanced inputs** opens the complete model, including growth, contract term and writes. Switching modes preserves the same assumptions. Select a design to see its annual purchases. **Plan inputs** covers constraints, contracts, migration, refresh, risk and source notes. **Break-even** tests a pair of designs and stresses the entire field. **Decision report** includes a printable summary and an expandable cost ledger.
+
+In **Shelves & hosts → Advanced**, edit the HDD hardware in place, duplicate an OCP configuration or add a custom JBOD. See [HDD architectures and S3 economics](docs/HDD-ARCHITECTURES.md) for the reference layouts, costs, cold drive scheduling and cloud comparison method.
+
+**VAST-like EBox · QLC + SLC** and **Performance TLC · AI cache** are available in Calculator → Scenarios and in the default SSD plan. To add either to a custom plan, choose **Advanced inputs → Designs in this plan → Import from → SSD system presets**. Use the system preset to include [endurance settings and erasure coding](docs/MODEL.md#ssd-system-presets). All pricing is illustrative.
+
+To test an SSD write buffer, select **Advanced inputs**, expand a QLC design and choose **Compare with SLC buffer**. See [write endurance](docs/MODEL.md#solid-state-write-endurance) for assumptions.
+
+The SSD planner works with snapshots. Use **Edit a copy** to customize hardware in the design editor. Return to **Plan inputs** to add the editor model or replace a snapshot. Only installed SSD configurations can be added to this planner. Unused HDD library profiles stay in Calculator. Reset, Share and Export act on the current workspace. Plan JSON includes every design and assumption. Anyone who receives a share link can read its contents. Shared edits live in the current browser tab, so export JSON to keep them.
 
 This model makes the capacity journey explicit:
 
@@ -31,14 +41,14 @@ This model makes the capacity journey explicit:
 Raw TB → Protected TB → Data-reduced TBe → Utilized TBe
 ```
 
-`Utilized TBe` is the effective capacity remaining after data protection, data reduction, and the configured utilization target. It is the denominator used for normalized TCO.
+`Utilized TBe` is the effective capacity remaining after data protection, data reduction, and the configured utilization target. Fixed TCO uses this denominator. Planner rankings instead use the total TBe-months of shared demand, so overbuying does not improve rank. See [planner methodology](docs/MODEL.md#planner-v2).
 
 ## What the model covers
 
 | Area                 | What you can model                                                                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Drive config         | Reusable NVMe SSD and Hard Drive (HDD) library, media presets (TLC, QLC, SATA/SAS Nearline, HAMR, Dual-Actuator), $/TB, power, and AFR               |
-| Server config        | Up to 108 bays per server, mixed NVMe + HDD media, sockets, cores, DRAM, rack units, base power, NIC count, ports, link speed, and chassis cost       |
+| Drive config         | NVMe SSD and HDD profiles, $/TB, power, performance and AFR               |
+| Server config        | Up to 108 bays per server, capacity and cache tiers, sockets, cores, DRAM, rack units, base power, NIC count, ports, link speed, and chassis cost       |
 | Cluster config       | Server count, rack density, host network overhead, 32/64-port 400G/800G switches, breakouts, Optics/AOC/DAC presets, switch power, and fabric cost    |
 | Software & license   | Upfront raw-TB and per-server licenses plus recurring per-core and per-raw-TB subscriptions                                                           |
 | Workload & reduction | Deployment term, mirror, RAID 5, RAID 6, flexible erasure coding, drive/node failure domains, up to 240h rebuild, fleet durability, and reduction     |
@@ -47,7 +57,7 @@ Raw TB → Protected TB → Data-reduced TBe → Utilized TBe
 
 ## Rev 1 baseline
 
-The reset action returns the model to this opinionated five-year reference scenario:
+Reset in Calculator restores the five-year reference scenario below. Planner starts at 10,000 TBe of usable demand with 10% annual growth. Choose **Use 10 PB example** under Advanced inputs to apply the [sample workload](docs/MODEL.md#planner-v2) to existing designs. Reset in Planner also restores the reference designs for the active family.
 
 | Assumption      | Default                                                                                   |
 | --------------- | ----------------------------------------------------------------------------------------- |
@@ -114,8 +124,8 @@ This is a comparative planning signal, not a durability guarantee. The current m
 
 ### Prerequisites
 
-- [Bun](https://bun.sh/) 1.3 or newer
-- Node.js 20 or newer
+- [Bun](https://bun.sh/) 1.5.0
+- Node.js 22.19 or newer
 
 ### Run locally
 
@@ -131,25 +141,39 @@ Open the local URL printed by Vite. It is normally [http://localhost:5173](http:
 ### Production check
 
 ```bash
-bun run typecheck
-bun run lint
-bun run build
+bun run verify
 ```
 
-The production bundle is written to `apps/web/dist`.
+The build runs TypeScript 7.1. The web and UI workspaces use [Microsoft’s compatibility package](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0) to supply the TypeScript 6 API required by typescript-eslint. The production bundle is written to `apps/web/dist`.
 
 ### Deploy to Cloudflare Pages
 
-After authenticating Wrangler with `bunx wrangler@latest login`, publish the current production bundle with:
+Cloudflare Pages uses manual Wrangler uploads. GitHub Actions verifies pushes and pull requests on both branches. The Pages project has no Git provider attached. Authenticate with `bun run wrangler login` if needed. Run commands from the repository root.
 
-```bash
-bun run build
-bunx wrangler@latest pages deploy apps/web/dist \
-  --project-name snia-tco-rev3 \
-  --branch main
-```
+1. Push `develop` and verify the branch and CI run. Build a clean checkout of that revision and upload the **preview**.
 
-The production site is available at [snia-tco-rev3.pages.dev](https://snia-tco-rev3.pages.dev/).
+   ```sh
+   git switch develop
+   git pull --ff-only
+   git status --short --branch
+   bun install --frozen-lockfile
+   bun run verify
+   bun run wrangler pages deploy apps/web/dist --project-name snia-tco-rev3 --branch develop
+   ```
+
+2. Test [staging](https://develop.snia-tco-rev3.pages.dev/) and record the unique deployment URL and commit. Check the [release cases](docs/MODEL.md#staging-checklist) before merging a PR from `develop` into `main`.
+3. After approval and a green merge build, deploy **production** manually from the merged `main` checkout.
+
+   ```sh
+   git switch main
+   git pull --ff-only
+   git status --short --branch
+   bun install --frozen-lockfile
+   bun run verify
+   bun run wrangler pages deploy apps/web/dist --project-name snia-tco-rev3 --branch main
+   ```
+
+4. Check [sniatco.org](https://sniatco.org/) and [the production Pages domain](https://snia-tco-rev3.pages.dev/). Verify the commit and environment with `bun run wrangler pages deployment list --project-name snia-tco-rev3`. For rollback, select the previous known-good production deployment in Cloudflare Pages and verify both domains again.
 
 ## Useful commands
 

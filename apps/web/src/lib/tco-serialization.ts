@@ -24,7 +24,9 @@ const positive = (value: number, fallback = 0) =>
   Number.isFinite(value) ? Math.max(value, fallback) : fallback
 
 const finiteOr = (value: unknown, fallback: number) =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback
+  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e12
+    ? value
+    : fallback
 
 export function sanitizeModel(input: unknown): TcoModel {
   const base = structuredClone(DEFAULT_MODEL)
@@ -111,6 +113,19 @@ export function sanitizeModel(input: unknown): TcoModel {
       })
     : base.server.driveAllocations
 
+  // Older snapshots can reference the same profile from several rows.
+  // Give each allocation an independent editor key without changing its tier.
+  const assigned = new Set<string>()
+  for (const allocation of driveAllocations) {
+    if (assigned.has(allocation.driveId)) {
+      const profile = drives.find((d) => d.id === allocation.driveId)
+      if (!profile) continue
+      allocation.driveId = crypto.randomUUID()
+      drives.push({ ...profile, id: allocation.driveId })
+    }
+    assigned.add(allocation.driveId)
+  }
+
   const nicSpeedCandidate = finiteOr(
     rawServer.nicSpeedGbps,
     base.server.nicSpeedGbps
@@ -154,11 +169,14 @@ export function sanitizeModel(input: unknown): TcoModel {
     rawWorkload.protectionScheme === "mirror" ||
     rawWorkload.protectionScheme === "raid5" ||
     rawWorkload.protectionScheme === "raid6" ||
+    rawWorkload.protectionScheme === "dynamic" ||
     rawWorkload.protectionScheme === "erasure"
       ? rawWorkload.protectionScheme
       : base.workload.protectionScheme
   const failureDomain: FailureDomain =
-    rawWorkload.failureDomain === "server" ? "server" : "drive"
+    protectionScheme === "dynamic" || rawWorkload.failureDomain === "server"
+      ? "server"
+      : "drive"
 
   const rawOpex =
     raw.opex && typeof raw.opex === "object"
@@ -179,7 +197,9 @@ export function sanitizeModel(input: unknown): TcoModel {
           : base.server.cpuModel,
       sockets: Math.max(
         1,
-        Math.round(positive(finiteOr(rawServer.sockets, base.server.sockets), 1))
+        Math.round(
+          positive(finiteOr(rawServer.sockets, base.server.sockets), 1)
+        )
       ),
       coresPerSocket: Math.max(
         1,
@@ -255,9 +275,12 @@ export function sanitizeModel(input: unknown): TcoModel {
       switchCount: Math.max(
         1,
         Math.round(
-          positive(
-            finiteOr(rawCluster.switchCount, base.cluster.switchCount),
-            1
+          Math.min(
+            4096,
+            positive(
+              finiteOr(rawCluster.switchCount, base.cluster.switchCount),
+              1
+            )
           )
         )
       ),
@@ -312,7 +335,13 @@ export function sanitizeModel(input: unknown): TcoModel {
       termYears: Math.max(
         1,
         Math.round(
-          positive(finiteOr(rawWorkload.termYears, base.workload.termYears), 1)
+          Math.min(
+            100,
+            positive(
+              finiteOr(rawWorkload.termYears, base.workload.termYears),
+              1
+            )
+          )
         )
       ),
       protectionScheme,
@@ -433,10 +462,7 @@ export function encodeModelToUrlParam(model: TcoModel): string {
   for (const byte of bytes) {
     binary += String.fromCharCode(byte)
   }
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "")
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
 export function decodeModelFromUrlParam(encoded: string): TcoModel | null {

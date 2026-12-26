@@ -1,6 +1,8 @@
 import type { FailureDomain, ProtectionScheme } from "@/lib/durability"
 
+export type PlannerSection = "compare" | "plan" | "explore" | "audit"
 export type SectionId =
+  | PlannerSection
   | "drive"
   | "server"
   | "cluster"
@@ -33,7 +35,7 @@ export type DrivePreset = Omit<DriveConfig, "id"> & {
 }
 
 export const NVME_CAPACITY_STEPS = [
-  0.96, 1.92, 3.84, 7.68, 15.36, 30.72, 61.44, 122.88, 245.76,
+  0.96, 1.6, 1.92, 3.84, 7.68, 12.8, 15.36, 30.72, 61.44, 122.88, 245.76,
 ]
 export const HDD_CAPACITY_STEPS = [
   4, 8, 12, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36,
@@ -152,12 +154,7 @@ export type CostCategory = {
   name: string
   value: number
   key:
-    | "hardware"
-    | "energy"
-    | "facilities"
-    | "network"
-    | "software"
-    | "operations"
+    "hardware" | "energy" | "facilities" | "network" | "software" | "operations"
 }
 
 export type AnnualCost = {
@@ -292,11 +289,31 @@ export const SECTION_META: Record<
   SectionId,
   { label: string; eyebrow: string; description: string }
 > = {
+  compare: {
+    label: "Compare",
+    eyebrow: "Planner",
+    description: "Compare designs against shared demand.",
+  },
+  plan: {
+    label: "Plan inputs",
+    eyebrow: "Planner",
+    description: "Set the workload, constraints and lifecycle costs.",
+  },
+  explore: {
+    label: "Break-even",
+    eyebrow: "Planner",
+    description: "Find when the preferred design changes.",
+  },
+  audit: {
+    label: "Decision report",
+    eyebrow: "Planner",
+    description: "Review, audit and share the decision.",
+  },
   drive: {
     label: "Drive config",
     eyebrow: "01 / Media library",
     description:
-      "Define NVMe SSD and hard drive (HDD) profiles, capacities, power, reliability, performance, and acquisition cost.",
+      "Define NVMe SSD and HDD profiles, capacities, power, reliability, performance, and acquisition cost.",
   },
   server: {
     label: "Server config",
@@ -334,4 +351,18 @@ export const SECTION_META: Record<
     description:
       "See full-term TCO, NPV cash flows, performance envelope, sensitivity drivers, and normalized scenario comparisons.",
   },
+}
+
+export const HDD_SECTION_LABELS: Record<SectionId, string> = {
+  compare: "Compare HDD systems",
+  plan: "Shelves & hosts",
+  explore: "Break-even explorer",
+  audit: "Decision report",
+  drive: "Drive config",
+  server: "Host & shelf config",
+  cluster: "Cluster config",
+  software: "Software & license",
+  workload: "Workload & reduction",
+  opex: "OpEx config",
+  summary: "Design TCO",
 }

@@ -37,6 +37,7 @@ import {
 import {
   calculateDurability,
   getProtectionLayout,
+  MIN_EC_NODES,
   type FailureDomain,
   type ProtectionScheme,
 } from "@/lib/durability"
@@ -65,10 +66,12 @@ export function WorkloadPage({
   const protectionLayout = getProtectionLayout(
     model.workload.protectionScheme,
     model.workload.dataShards,
-    model.workload.parityShards
+    model.workload.parityShards,
+    model.cluster.serverCount
   )
+  const dynamic = model.workload.protectionScheme === "dynamic"
   const isMirror = model.workload.protectionScheme === "mirror"
-  const durabilityDrives = results.capacityDriveCount || results.totalDrives
+  const durabilityDrives = results.capacityDriveCount
   const hasDriveMix = durabilityDrives > 0
   const failureDomain = model.workload.failureDomain ?? "drive"
   const durability = calculateDurability(
@@ -106,8 +109,13 @@ export function WorkloadPage({
       raid5: { dataShards: 4, parityShards: 1 },
       raid6: { dataShards: 8, parityShards: 2 },
       erasure: { dataShards: 10, parityShards: 4 },
+      dynamic: { dataShards: 10, parityShards: 4 },
     }
-    updateWorkload({ protectionScheme: scheme, ...presets[scheme] })
+    updateWorkload({
+      protectionScheme: scheme,
+      ...presets[scheme],
+      ...(scheme === "dynamic" ? { failureDomain: "server" } : {}),
+    })
   }
 
   const capacityTierItems = results.driveBreakdown.filter(
@@ -135,9 +143,7 @@ export function WorkloadPage({
           240,
           Math.max(
             1,
-            Math.round(
-              (largestDriveTB * 1_000_000) / (referenceNetMbps * 3600)
-            )
+            Math.round((largestDriveTB * 1_000_000) / (referenceNetMbps * 3600))
           )
         )
       : model.workload.rebuildTimeHours
@@ -175,7 +181,9 @@ export function WorkloadPage({
               <Field>
                 <FieldLabel>Protection profile</FieldLabel>
                 <ToggleGroup
-                  value={[model.workload.protectionScheme]}
+                  value={[
+                    dynamic ? "erasure" : model.workload.protectionScheme,
+                  ]}
                   onValueChange={(values) => {
                     const nextScheme = values[0] as ProtectionScheme | undefined
                     if (nextScheme) selectProtectionScheme(nextScheme)
@@ -223,48 +231,78 @@ export function WorkloadPage({
                   </ToggleGroupItem>
                 </ToggleGroup>
                 <FieldDescription>
-                  Mirror and RAID redundancy are fixed by the profile. Erasure
-                  coding unlocks the parity slider.
+                  Mirror and RAID use fixed parity. Erasure coding supports
+                  fixed or dynamic stripes.
                 </FieldDescription>
+                {(dynamic || model.workload.protectionScheme === "erasure") && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={dynamic}
+                      disabled={
+                        !dynamic &&
+                        (model.cluster.serverCount < MIN_EC_NODES ||
+                          results.capacityDriveCount <
+                            2 * model.cluster.serverCount)
+                      }
+                      onChange={(e) =>
+                        selectProtectionScheme(
+                          e.target.checked ? "dynamic" : "erasure"
+                        )
+                      }
+                    />
+                    Dynamic EC · 8+ nodes with at least 2 capacity drives each
+                  </label>
+                )}
               </Field>
 
-              <Field>
-                <div className="flex items-center justify-between gap-3">
-                  <FieldLabel>Protection failure domain</FieldLabel>
-                  <Badge variant="outline" className="font-mono">
-                    {failureDomain === "server"
-                      ? "Node / Server"
-                      : "Drive / Media"}
-                  </Badge>
-                </div>
-                <ToggleGroup
-                  value={[failureDomain]}
-                  onValueChange={(values) => {
-                    const nextDomain = values[0] as FailureDomain | undefined
-                    if (nextDomain) {
-                      updateWorkload({ failureDomain: nextDomain })
-                    }
-                  }}
-                  variant="outline"
-                  size="lg"
-                  className="grid w-full grid-cols-1 sm:grid-cols-2"
-                  aria-label="Protection failure domain"
-                >
-                  <ToggleGroupItem value="drive">
-                    Drive-level (requires ≥ {protectionLayout.totalShards}{" "}
-                    drives)
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="server">
-                    Node-level (requires ≥ {protectionLayout.totalShards}{" "}
-                    servers)
-                  </ToggleGroupItem>
-                </ToggleGroup>
-                <FieldDescription>
-                  Node-level placement stripes each shard across a distinct
-                  physical server so the cluster survives full host outages.
-                </FieldDescription>
-              </Field>
-
+              {dynamic ? (
+                <p className="text-sm text-muted-foreground">
+                  Each node is one failure domain. A stripe uses two drives per
+                  participating node, skips one node for recovery and caps at
+                  150 shards. Four parity shards take{" "}
+                  {((4 / protectionLayout.totalShards) * 100).toFixed(2)}% of
+                  raw capacity. Durability below models independent drive
+                  failures only.
+                </p>
+              ) : (
+                <Field>
+                  <div className="flex items-center justify-between gap-3">
+                    <FieldLabel>Protection failure domain</FieldLabel>
+                    <Badge variant="outline" className="font-mono">
+                      {failureDomain === "server"
+                        ? "Node / Server"
+                        : "Drive / Media"}
+                    </Badge>
+                  </div>
+                  <ToggleGroup
+                    value={[failureDomain]}
+                    onValueChange={(values) => {
+                      const nextDomain = values[0] as FailureDomain | undefined
+                      if (nextDomain) {
+                        updateWorkload({ failureDomain: nextDomain })
+                      }
+                    }}
+                    variant="outline"
+                    size="lg"
+                    className="grid w-full grid-cols-1 sm:grid-cols-2"
+                    aria-label="Protection failure domain"
+                  >
+                    <ToggleGroupItem value="drive">
+                      Drive-level (requires ≥ {protectionLayout.totalShards}{" "}
+                      drives)
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="server">
+                      Node-level (requires ≥ {protectionLayout.totalShards}{" "}
+                      servers)
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <FieldDescription>
+                    Node-level placement stripes each shard across a distinct
+                    physical server so the cluster survives full host outages.
+                  </FieldDescription>
+                </Field>
+              )}
               {!durability.isTopologyValid && durability.topologyWarning ? (
                 <div className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
                   <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
@@ -277,9 +315,11 @@ export function WorkloadPage({
                   <div>
                     <div className="text-xs font-medium">Protection set</div>
                     <div className="font-mono text-[0.625rem] text-muted-foreground">
-                      {isMirror
-                        ? "2 copies · survives 1 copy failure"
-                        : `${protectionLayout.totalShards} total shards · survives ${protectionLayout.parityShards} simultaneous ${protectionLayout.parityShards === 1 ? "failure" : "failures"}`}
+                      {dynamic
+                        ? "Dynamic EC · 4 parity shards across node domains"
+                        : isMirror
+                          ? "2 copies · survives 1 copy failure"
+                          : `${protectionLayout.totalShards} total shards · survives ${protectionLayout.parityShards} simultaneous ${protectionLayout.parityShards === 1 ? "failure" : "failures"}`}
                     </div>
                   </div>
                   <Badge variant="secondary" className="font-mono">
@@ -328,38 +368,44 @@ export function WorkloadPage({
               </div>
 
               <FieldGroup className="grid grid-cols-1 md:grid-cols-2">
-                <SliderField
-                  label="Data shards"
-                  description={
-                    isMirror
-                      ? "Mirror fixes the layout at one data copy plus one mirror copy."
-                      : "Minimum number of shards required to reconstruct the data (2 to 20)."
-                  }
-                  value={protectionLayout.dataShards}
-                  min={isMirror ? 1 : 2}
-                  max={20}
-                  step={1}
-                  suffix=" data"
-                  disabled={isMirror}
-                  onChange={(dataShards) => updateWorkload({ dataShards })}
-                />
-                <SliderField
-                  label={isMirror ? "Mirror copies" : "Parity shards"}
-                  description={
-                    isMirror
-                      ? "One additional copy provides fixed 2:1 protection overhead."
-                      : model.workload.protectionScheme === "erasure"
-                        ? "Failures the protection set can tolerate before data loss."
-                        : `${model.workload.protectionScheme === "raid5" ? "RAID 5" : "RAID 6"} fixes this value at ${protectionLayout.parityShards}.`
-                  }
-                  value={protectionLayout.parityShards}
-                  min={1}
-                  max={10}
-                  step={1}
-                  suffix={isMirror ? " mirror" : " parity"}
-                  disabled={model.workload.protectionScheme !== "erasure"}
-                  onChange={(parityShards) => updateWorkload({ parityShards })}
-                />
+                {!dynamic && (
+                  <>
+                    <SliderField
+                      label="Data shards"
+                      description={
+                        isMirror
+                          ? "Mirror fixes the layout at one data copy plus one mirror copy."
+                          : "Minimum number of shards required to reconstruct the data (2 to 20)."
+                      }
+                      value={protectionLayout.dataShards}
+                      min={isMirror ? 1 : 2}
+                      max={20}
+                      step={1}
+                      suffix=" data"
+                      disabled={isMirror}
+                      onChange={(dataShards) => updateWorkload({ dataShards })}
+                    />
+                    <SliderField
+                      label={isMirror ? "Mirror copies" : "Parity shards"}
+                      description={
+                        isMirror
+                          ? "One additional copy provides fixed 2:1 protection overhead."
+                          : model.workload.protectionScheme === "erasure"
+                            ? "Failures the protection set can tolerate before data loss."
+                            : `${model.workload.protectionScheme === "raid5" ? "RAID 5" : "RAID 6"} fixes this value at ${protectionLayout.parityShards}.`
+                      }
+                      value={protectionLayout.parityShards}
+                      min={1}
+                      max={10}
+                      step={1}
+                      suffix={isMirror ? " mirror" : " parity"}
+                      disabled={model.workload.protectionScheme !== "erasure"}
+                      onChange={(parityShards) =>
+                        updateWorkload({ parityShards })
+                      }
+                    />
+                  </>
+                )}
                 <SliderField
                   label="Rebuild window"
                   description={`Time a degraded protection set remains exposed while a ${isMirror ? "copy" : "shard"} is replaced (up to 240h for high-capacity HDDs).`}
@@ -523,7 +569,7 @@ export function WorkloadPage({
               <span className="text-[0.625rem] leading-relaxed text-muted-foreground">
                 {hasDriveMix
                   ? `Binomial rebuild-window model using the capacity pool's count-weighted ${results.weightedAfrPercent.toFixed(2)}% AFR, independent ${isMirror ? "copy" : "shard"} failures, and a ${model.workload.rebuildTimeHours}-hour rebuild across ${durability.protectionSetCount.toFixed(1)} protection sets.${results.cacheDriveCount > 0 ? ` Excludes ${results.cacheDriveCount} cache/metadata drives from pool AFR.` : ""}`
-                  : "Add at least one configured drive profile to Server Config to calculate durability."}
+                  : "Assign a capacity drive in Server config to calculate durability."}
               </span>
             </CardFooter>
           </Card>
@@ -688,7 +734,9 @@ export function WorkloadPage({
             },
             {
               label: "TCO / effective TB",
-              value: formatCurrency(results.tcoPerEffectiveTB, 2),
+              value: hasDriveMix
+                ? formatCurrency(results.tcoPerEffectiveTB, 2)
+                : "—",
             },
           ]}
         />

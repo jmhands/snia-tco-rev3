@@ -10,6 +10,8 @@ import {
 import {
   DRIVE_PRESETS,
   REFERENCE_SCENARIOS,
+  LEGACY_SCENARIOS,
+  SSD_PRESETS,
   sanitizeModel,
   type TcoModel,
 } from "./tco-model"
@@ -103,7 +105,7 @@ export const groups: [string, Key[]][] = [
 ]
 export const flags = {
   upfront: "Purchase full capacity in year one",
-  nodes: "Place shards on separate nodes",
+  nodes: "Require one shard per node (excludes dynamic EC)",
   site: "Use first design’s facility and Internet rates for all",
   bundled: "Electricity included in colocation",
   covered: "Support covers replacement media",
@@ -184,8 +186,19 @@ export function makeDesign(id: string, name: string, model: TcoModel): Design {
     evidence: evidence(),
   }
 }
+export function ssdPresetDesign(
+  preset: (typeof SSD_PRESETS)[number],
+  id = preset.id
+): Design {
+  return {
+    ...makeDesign(id, preset.name, structuredClone(preset.model)),
+    dwpd: preset.dwpd,
+    ...(preset.buffer ? { buffer: { ...preset.buffer } } : {}),
+    evidence: { source: preset.source, date: "", confidence: "Estimate" },
+  }
+}
 export function legacyPlan(): Plan {
-  const designs = REFERENCE_SCENARIOS.map((s, i) =>
+  const designs = LEGACY_SCENARIOS.map((s, i) =>
     makeDesign(
       s.id,
       ["TLC flash", "QLC flash", "Nearline HDD", "Hybrid"][i],
@@ -322,7 +335,10 @@ export function defaultPlan(family: Family = "ssd"): Plan {
     m.server.driveAllocations = [
       { driveId: v.presetKey, count: 24, role: "capacity" },
     ]
-    designs.push(makeDesign(v.presetKey, "122 TB QLC", m))
+    designs.push(
+      makeDesign(v.presetKey, "122 TB QLC", m),
+      ...SSD_PRESETS.map((p) => ssdPresetDesign(p))
+    )
   }
   return {
     ...p,
@@ -345,8 +361,16 @@ export function defaultPlan(family: Family = "ssd"): Plan {
 export function upgradeReferencePlan(plan: Plan): Plan {
   if (!plan.family) return plan
   const current = defaultPlan(plan.family)
-  const old = parsePlan({ ...current, settings: legacyPlan().settings })
-  return JSON.stringify(plan) === JSON.stringify(old) ? current : plan
+  const previous =
+    plan.family === "ssd"
+      ? { ...current, designs: current.designs.slice(0, 3) }
+      : current
+  const saved = JSON.stringify(plan)
+  for (const settings of [current.settings, legacyPlan().settings]) {
+    if (saved === JSON.stringify(parsePlan({ ...previous, settings })))
+      return current
+  }
+  return plan
 }
 
 export function splitLegacy(p: Plan): Plan {
@@ -410,7 +434,8 @@ export function parsePlan(input: unknown): Plan {
       throw Error("Expected SSD configuration")
     if (
       plan.family === "hdd" &&
-      (!d.jbod ||
+      (model.workload.protectionScheme === "dynamic" ||
+        !d.jbod ||
         model.server.driveAllocations.length ||
         model.drives.length !== 1 ||
         model.drives[0].medium !== "HDD")

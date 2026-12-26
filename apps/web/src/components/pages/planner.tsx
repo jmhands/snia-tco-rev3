@@ -25,9 +25,10 @@ import {
   type SectionId,
   HDD_SECTION_LABELS,
   SECTION_META,
+  SSD_PRESETS,
   type SavedScenario,
 } from "@/lib/tco-model"
-import { getProtectionLayout } from "@/lib/durability"
+import { getProtectionLayout, dynamicLayout } from "@/lib/durability"
 import {
   fields,
   bound,
@@ -38,6 +39,7 @@ import {
   applyStarterWorkload,
   dimensions,
   makeDesign,
+  ssdPresetDesign,
   type Design,
   type Evidence,
   type Flag,
@@ -323,7 +325,8 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
   const [mediaOnly, setMediaOnly] = useState(false)
   const [newBuffer, setNewBuffer] = useState("")
   const s = plan.settings
-  const selected = saved.find((v) => v.id === source)
+  const preset = SSD_PRESETS.find((p) => p.id === source)
+  const selected = preset ?? saved.find((v) => v.id === source)
   const model = calculatorSsdModel(selected?.model ?? editor)
   const template = plan.designs[0].model
   const mediaDrive = model?.drives.find((d) =>
@@ -352,7 +355,12 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
       : selected?.name || model.server.name
     onPlan({
       ...plan,
-      designs: [...plan.designs, makeDesign(crypto.randomUUID(), name, copy)],
+      designs: [
+        ...plan.designs,
+        preset && !mediaOnly
+          ? ssdPresetDesign(preset, crypto.randomUUID())
+          : makeDesign(crypto.randomUUID(), name, copy),
+      ],
     })
   }
   const patch = (d: Design) =>
@@ -437,8 +445,10 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
         ) : (
           <>
             <p>
-              Each design is a snapshot. Open a copy in Calculator, then add or
-              replace it here. Measurements apply per node. Zero means unknown.
+              Choose a system preset or import a snapshot from Calculator.
+              System presets include endurance and buffer settings. Calculator
+              snapshots include hardware only. Measurements apply per node. Zero
+              means unknown.
             </p>
             <p>
               To test write buffering, expand an SSD design and choose{" "}
@@ -457,6 +467,13 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                       ? "Current calculator model"
                       : "Select an SSD model"}
                   </option>
+                  <optgroup label="SSD system presets">
+                    {SSD_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
                   {saved.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}
@@ -476,6 +493,7 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                 Add design
               </Button>
             </div>
+            {preset && !mediaOnly && <p>{preset.description}</p>}
             {!model && (
               <p>
                 Select a saved SSD design or configure an SSD capacity pool in
@@ -535,6 +553,13 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                 onChange={(measuredRead) => patch({ ...d, measuredRead })}
               />
             </div>
+            {d.model.workload.protectionScheme === "dynamic" && (
+              <p>
+                Dynamic EC · two capacity shards per node, one node omitted per
+                stripe, four parity shards and a 150-shard ceiling. The estimate
+                assumes one failure domain per node and full rebalancing.
+              </p>
+            )}
             {d.jbod && <ShelfFields design={d} shelf={d.jbod} patch={patch} />}
             {!hdd && (
               <BufferFields
@@ -583,13 +608,22 @@ function Configuration({ plan, onPlan, editor, saved, edit }: Props) {
                     disabled={!model}
                     onClick={() => {
                       if (!model) return
-                      patch(makeDesign(d.id, d.name, structuredClone(model)))
+                      patch(
+                        preset
+                          ? ssdPresetDesign(preset, d.id)
+                          : makeDesign(d.id, d.name, structuredClone(model))
+                      )
                       toast.success("Design replaced, measurements cleared", {
                         action: { label: "Undo", onClick: () => onPlan(plan) },
                       })
                     }}
                   >
-                    Replace from {selected ? "saved model" : "calculator"}
+                    Replace from{" "}
+                    {preset
+                      ? "preset"
+                      : selected
+                        ? "saved model"
+                        : "calculator"}
                   </Button>
                 </>
               )}
@@ -726,6 +760,40 @@ function Schedule({ r }: { r: Result }) {
           in year one
         </span>
       </div>
+      {!r.design.jbod && (
+        <p>
+          Per node ·{" "}
+          {r.design.model.server.driveAllocations
+            .map((a) => {
+              const drive = r.design.model.drives.find(
+                (v) => v.id === a.driveId
+              )
+              return (
+                a.count +
+                " × " +
+                (drive?.name ?? a.driveId) +
+                (a.role === "cache"
+                  ? r.design.buffer
+                    ? " buffer"
+                    : " cache"
+                  : "")
+              )
+            })
+            .join(" · ")}{" "}
+          · {r.design.model.server.nicCount * r.design.model.server.portsPerNic}{" "}
+          × {r.design.model.server.nicSpeedGbps}G
+        </p>
+      )}
+      {r.design.evidence.confidence === "Estimate" &&
+        r.design.evidence.source && (
+          <p>Estimate · {r.design.evidence.source}</p>
+        )}
+      {first.capacityEc && (
+        <p>
+          Dynamic EC estimate using one failure domain per node. Each year
+          assumes data has rebalanced across the installed nodes.
+        </p>
+      )}
       {r.design.jbod && (
         <p>
           {reference(r.design.jbod)?.note ?? "Hosts have dedicated shelves."}{" "}
@@ -735,7 +803,8 @@ function Schedule({ r }: { r: Result }) {
       )}
       {r.design.buffer && (
         <p>
-          Buffer · {r.design.buffer.copies} copies ·{" "}
+          Buffer ·{" "}
+          {first.bufferEc ? "dynamic EC" : r.design.buffer.copies + " copies"} ·{" "}
           {r.design.buffer.destagePercent}% of writes reach capacity before
           protection.{" "}
           {first.endurance
@@ -744,7 +813,9 @@ function Schedule({ r }: { r: Result }) {
               " buffer DWPD and " +
               r.design.dwpd +
               " capacity DWPD."
-            : "Set host writes and both DWPD ratings in Advanced to check endurance."}
+            : r.design.dwpd && r.design.buffer.dwpd
+              ? "Set daily host writes in Advanced to check endurance."
+              : "Set host writes and both DWPD ratings in Advanced to check endurance."}
         </p>
       )}
       <div className="scroll">
@@ -792,6 +863,32 @@ function Schedule({ r }: { r: Result }) {
                 ))}
               </tr>
             ))}
+            {first.capacityEc && (
+              <>
+                <tr>
+                  <th>Capacity EC</th>
+                  {r.years.map((y) => (
+                    <td key={y.year}>{y.capacityEc}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <th>Parity · % raw</th>
+                  {r.years.map((y) => (
+                    <td key={y.year}>
+                      {(400 / dynamicLayout(y.nodes).totalShards).toFixed(2)}%
+                    </td>
+                  ))}
+                </tr>
+              </>
+            )}
+            {first.bufferEc && (
+              <tr>
+                <th>Buffer EC</th>
+                {r.years.map((y) => (
+                  <td key={y.year}>{y.bufferEc}</td>
+                ))}
+              </tr>
+            )}
             {first.endurance &&
               (
                 [
@@ -1155,13 +1252,14 @@ function Comparison({
               </tr>
             </thead>
             <tbody>
-              {results.map(({ design: d }) => {
+              {results.map(({ design: d, years }) => {
                 const m = resolvedModel(d, plan.settings, plan.designs[0].model)
                 const w = m.workload
                 const layout = getProtectionLayout(
                   w.protectionScheme,
                   w.dataShards,
-                  w.parityShards
+                  w.parityShards,
+                  years[0]?.nodes ?? m.cluster.serverCount
                 )
                 return (
                   <tr key={d.id}>
@@ -1179,7 +1277,14 @@ function Comparison({
                         </td>
                       </>
                     )}
-                    <td>{layout.label}</td>
+                    <td>
+                      {years[0]?.capacityEc
+                        ? "Dynamic EC " +
+                          years[0].capacityEc +
+                          " → " +
+                          years.at(-1)?.capacityEc
+                        : layout.label}
+                    </td>
                     <td>{w.dataReductionRatio}×</td>
                     <td>{w.capacityUtilizationPercent}%</td>
                     <td>{usd(m.software.monthlyPerRawTB, 3)}</td>
@@ -1620,8 +1725,11 @@ function Audit({
                     <>
                       {" "}
                       · buffer {pretty(e.bufferDwpd)} of {design.buffer.dwpd}{" "}
-                      DWPD · {design.buffer.copies} copies ·{" "}
-                      {design.buffer.destagePercent}% forwarded before
+                      DWPD ·{" "}
+                      {years[0].bufferEc
+                        ? years[0].bufferEc + " EC"
+                        : design.buffer.copies + " copies"}{" "}
+                      · {design.buffer.destagePercent}% forwarded before
                       protection
                     </>
                   )}

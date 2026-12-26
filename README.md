@@ -29,6 +29,8 @@ Open **Planner** to compare designs. Select **SSD · NVMe** or **HDD · JBOD**. 
 
 In **Shelves & hosts → Advanced**, edit the HDD hardware in place, duplicate an OCP configuration or add a custom JBOD. See [HDD architectures and S3 economics](docs/HDD-ARCHITECTURES.md) for the reference layouts, costs, cold drive scheduling and cloud comparison method.
 
+**VAST-like EBox · QLC + SLC** and **Performance TLC · AI cache** are available in Calculator → Scenarios and in the default SSD plan. To add either to a custom plan, choose **Advanced inputs → Designs in this plan → Import from → SSD system presets**. Use the system preset to include [endurance settings and erasure coding](docs/MODEL.md#ssd-system-presets). All pricing is illustrative.
+
 To test an SSD write buffer, select **Advanced inputs**, expand a QLC design and choose **Compare with SLC buffer**. See [write endurance](docs/MODEL.md#solid-state-write-endurance) for assumptions.
 
 The SSD planner works with snapshots. Use **Edit a copy** to customize hardware in the design editor. Return to **Plan inputs** to add the editor model or replace a snapshot. Only installed SSD configurations can be added to this planner. Unused HDD library profiles stay in Calculator. Reset, Share and Export act on the current workspace. Plan JSON includes every design and assumption. Anyone who receives a share link can read its contents. Shared edits live in the current browser tab, so export JSON to keep them.

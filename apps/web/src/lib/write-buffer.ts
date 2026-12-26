@@ -2,6 +2,7 @@ import type { Design } from "./planning"
 import type { TcoModel } from "./tco-model"
 
 export type WriteBuffer = {
+  ec?: boolean
   copies: number
   dwpd: number
   destagePercent: number
@@ -18,6 +19,7 @@ export function bufferInputs(raw: Partial<WriteBuffer> = {}): WriteBuffer {
       ? Math.max(min, Math.min(max, v))
       : fallback
   return {
+    ...(raw.ec === true ? { ec: true } : {}),
     copies: Math.round(bounded(raw.copies, 2, 1, 3)),
     dwpd: bounded(raw.dwpd, 0, 0, 1000),
     destagePercent: bounded(raw.destagePercent, 100, 1, 1000),
@@ -93,9 +95,20 @@ export function bufferedCopy(d: Design): Design {
 
 // Both quantities are bytes written at the drive interface. DWPD ratings
 // already describe device writes. Do not multiply by internal NAND wear.
-export function writeLoad(d: Design, daily: number, protection: number) {
+export function bufferDataShards(nodes: number) {
+  return nodes >= 12 ? 10 : nodes >= 10 ? 8 : 6
+}
+export function bufferOverhead(buffer: WriteBuffer, nodes: number) {
+  return buffer.ec ? 1 + 2 / bufferDataShards(nodes) : buffer.copies
+}
+export function writeLoad(
+  d: Design,
+  daily: number,
+  protection: number,
+  nodes = d.model.cluster.serverCount
+) {
   return {
-    bufferTB: d.buffer ? daily * d.buffer.copies : 0,
+    bufferTB: d.buffer ? daily * bufferOverhead(d.buffer, nodes) : 0,
     capacityTB: daily * protection * ((d.buffer?.destagePercent ?? 100) / 100),
   }
 }

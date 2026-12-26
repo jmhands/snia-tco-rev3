@@ -1,4 +1,9 @@
-import { calculateDurability, getProtectionLayout } from "@/lib/durability"
+import {
+  calculateDurability,
+  getProtectionLayout,
+  minimumEcNodes,
+  dynamicLayout,
+} from "@/lib/durability"
 import {
   DEFAULT_DRIVE_PERFORMANCE,
   REFERENCE_SWITCH_PORTS,
@@ -192,7 +197,8 @@ export function calculateTco(model: TcoModel): TcoResults {
   const protectionLayout = getProtectionLayout(
     model.workload.protectionScheme,
     model.workload.dataShards,
-    model.workload.parityShards
+    model.workload.parityShards,
+    model.cluster.serverCount
   )
   const protection = protectionLayout.protectionFactor
   const dataReduction = positive(model.workload.dataReductionRatio, 0.01)
@@ -557,10 +563,18 @@ export function solveServerCountForTargetTBe(
           (width * model.cluster.serverCount) /
             currentResults.capacityDriveCount
         )
-  const requiredServers = Math.max(
-    placement,
-    Math.ceil(targetEffectiveTB / effectivePerServer - 1e-10)
-  )
+  const dynamic = model.workload.protectionScheme === "dynamic"
+  const requiredServers = dynamic
+    ? minimumEcNodes(
+        (n) =>
+          (n * effectivePerServer * currentResults.protectionFactor) /
+            dynamicLayout(n).protectionFactor >=
+          targetEffectiveTB - 1e-8
+      )
+    : Math.max(
+        placement,
+        Math.ceil(targetEffectiveTB / effectivePerServer - 1e-10)
+      )
   const nextModel: TcoModel = {
     ...model,
     cluster: { ...model.cluster, serverCount: requiredServers },
@@ -570,7 +584,10 @@ export function solveServerCountForTargetTBe(
   return {
     serverCount: requiredServers,
     minimumSwitchCount: nextResults.minimumSwitchCount,
-    feasible: requiredServers <= 512,
+    feasible:
+      requiredServers <= 512 &&
+      (!dynamic ||
+        currentResults.capacityDriveCount >= 2 * model.cluster.serverCount),
   }
 }
 
@@ -819,7 +836,8 @@ export function buildMarkdownReport(
   const layout = getProtectionLayout(
     model.workload.protectionScheme,
     model.workload.dataShards,
-    model.workload.parityShards
+    model.workload.parityShards,
+    model.cluster.serverCount
   )
   const durability = calculateDurability(
     layout,

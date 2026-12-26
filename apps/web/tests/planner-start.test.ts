@@ -43,7 +43,10 @@ describe("10 PB starting workloads", () => {
       }
     })
     it("updates only untouched local examples for " + family, () => {
-      const old = { ...defaultPlan(family), settings: legacyPlan().settings }
+      const previous = defaultPlan(family)
+      if (family === "ssd") previous.designs = previous.designs.slice(0, 3)
+      expect(upgradeReferencePlan(parsePlan(previous)).designs.length).toBe(5)
+      const old = { ...previous, settings: legacyPlan().settings }
       const stored = parsePlan(JSON.parse(JSON.stringify(old)))
       expect(upgradeReferencePlan(stored).settings.demand).toBe(10000)
       expect(decodePlan(encodePlan(old)).settings.demand).toBe(4777.5744)

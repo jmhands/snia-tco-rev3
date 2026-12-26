@@ -1,4 +1,10 @@
-import { bufferTier, writeLoad } from "./write-buffer"
+import { dynamicLayout, minimumEcNodes, MIN_EC_NODES } from "./durability"
+import {
+  bufferTier,
+  writeLoad,
+  bufferOverhead,
+  bufferDataShards,
+} from "./write-buffer"
 import {
   calculateTco,
   DEFAULT_DRIVE_PERFORMANCE,
@@ -36,6 +42,8 @@ export type Year = {
     bufferDwpd: number
   }
   jbod?: JbodInventory & { added: number; refreshed: number }
+  capacityEc?: string
+  bufferEc?: string
   year: number
   demand: number
   capacity: number
@@ -169,18 +177,27 @@ function sizeServers(
   if (hasFlash && s.daily && !d.dwpd)
     return failed("Capacity SSD endurance rating required")
   const tier = d.buffer ? bufferTier(m) : undefined
-  if (d.buffer && (!tier || tier.count < d.buffer.copies))
+  if (d.buffer && (!tier || (!d.buffer.ec && tier.count < d.buffer.copies)))
     return failed("Each buffer copy requires its own SSD per node")
   if (d.buffer && s.daily && !d.buffer.dwpd)
     return failed("Buffer SSD endurance rating required")
-  const load = writeLoad(d, s.daily, base.protectionFactor)
+  const dynamic = m.workload.protectionScheme === "dynamic"
+  if (dynamic && s.nodes)
+    return failed(
+      "Dynamic EC uses two shards per node. Disable one-shard placement or select fixed EC."
+    )
+  if (dynamic && base.capacityDriveCount < 2 * m.cluster.serverCount)
+    return failed("Dynamic EC needs two capacity drives per node")
+  const scales = dynamic || d.buffer?.ec
   const bufferRaw = tier ? tier.drive.capacityTB * tier.count : 0
-  const capacity = base.effectiveCapacityTB / m.cluster.serverCount
+  const beforeProtection =
+    (base.effectiveCapacityTB * base.protectionFactor) / m.cluster.serverCount
   const fabric = base.hostBandwidthPerServerGbps / 8
   const available = 1 - s.reserve / 100
   const read =
     Math.min(fabric, d.measuredRead || rate("readMBps") / 1000) * available
-  const write = (rate("writeMBps") / 1000 / base.protectionFactor) * available
+  const rawWrite = (rate("writeMBps") / 1000) * available
+  const random = rate("randomIops") * available
   const bufferWrite = tier
     ? ((tier.count *
         (tier.drive.writeMBps ??
@@ -190,48 +207,66 @@ function sizeServers(
     : Infinity
   const mix = s.writes / 100
   const blockGB = (s.block * 1024) / 1e9
-  const iops = Math.min(
-    (rate("randomIops") * available) / (1 + mix * (base.protectionFactor - 1)),
-    1 - mix > 0 ? read / blockGB / (1 - mix) : Infinity,
-    mix ? write / blockGB / mix : Infinity,
-    (fabric * available) / blockGB,
-    mix && tier && d.buffer
-      ? Math.min(
-          bufferWrite / blockGB,
-          tier.count *
-            (tier.drive.randomIops ??
-              DEFAULT_DRIVE_PERFORMANCE["NVMe SSD"].randomIops) *
-            available
-        ) /
-          mix /
-          d.buffer.copies
-      : Infinity
-  )
-  const width = base.protectionDataShards + base.protectionParityShards
-  const placement =
-    s.nodes || m.workload.failureDomain === "server"
-      ? width
-      : ceil((width * m.cluster.serverCount) / base.capacityDriveCount)
-  const limits = {
-    Placement: placement,
-    "Read throughput": ratio(s.read, read),
-    "Random IOPS": ratio(s.iops, iops),
-    "Write rate": ratio(load.capacityTB, write * base.protectionFactor * 86.4),
-    "Host write bandwidth": ratio(s.daily, fabric * available * 86.4),
-    "Buffer write bandwidth": ratio(load.bufferTB, bufferWrite * 86.4),
-    "Buffer endurance": ratio(load.bufferTB, (d.buffer?.dwpd ?? 0) * bufferRaw),
-    "SSD endurance": hasFlash
-      ? ratio(load.capacityTB, d.dwpd * base.rawCapacityPerServerTB)
-      : 0,
+  function requirementsAt(candidate: number) {
+    const protection = dynamic
+      ? dynamicLayout(candidate).protectionFactor
+      : base.protectionFactor
+    const load = writeLoad(d, s.daily, protection, candidate)
+    const write = rawWrite / protection
+    const iops = Math.min(
+      random / (1 + mix * (protection - 1)),
+      1 - mix > 0 ? read / blockGB / (1 - mix) : Infinity,
+      mix ? write / blockGB / mix : Infinity,
+      (fabric * available) / blockGB,
+      mix && tier && d.buffer
+        ? Math.min(
+            bufferWrite / blockGB,
+            tier.count *
+              (tier.drive.randomIops ??
+                DEFAULT_DRIVE_PERFORMANCE["NVMe SSD"].randomIops) *
+              available
+          ) /
+            mix /
+            bufferOverhead(d.buffer, candidate)
+        : Infinity
+    )
+    const width = base.protectionDataShards + base.protectionParityShards
+    const placement = dynamic
+      ? MIN_EC_NODES
+      : s.nodes || m.workload.failureDomain === "server"
+        ? width
+        : ceil((width * m.cluster.serverCount) / base.capacityDriveCount)
+    const limits = {
+      Placement: d.buffer?.ec ? Math.max(MIN_EC_NODES, placement) : placement,
+      "Read throughput": ratio(s.read, read),
+      "Random IOPS": ratio(s.iops, iops),
+      "Write rate": ratio(load.capacityTB, rawWrite * 86.4),
+      "Host write bandwidth": ratio(s.daily, fabric * available * 86.4),
+      "Buffer write bandwidth": ratio(load.bufferTB, bufferWrite * 86.4),
+      "Buffer endurance": ratio(
+        load.bufferTB,
+        (d.buffer?.dwpd ?? 0) * bufferRaw
+      ),
+      "SSD endurance": hasFlash
+        ? ratio(load.capacityTB, d.dwpd * base.rawCapacityPerServerTB)
+        : 0,
+    }
+    const requirements = {
+      Capacity: ceil((target * protection) / beforeProtection),
+      ...limits,
+    }
+    const [limit, needed] = Object.entries(requirements).sort(
+      (a, b) => b[1] - a[1]
+    )[0]
+    return { limit, needed, iops, load }
   }
-  const requirements = {
-    Capacity: ceil(target / capacity),
-    ...limits,
-  }
-  const [limit, needed] = Object.entries(requirements).sort(
-    (a, b) => b[1] - a[1]
-  )[0]
+  // Wider stripes can reduce the required node count. Solve for the first
+  // feasible fleet, then use the actual purchased fleet for all yearly rates.
+  const needed = scales
+    ? minimumEcNodes((n) => requirementsAt(n).needed <= n)
+    : requirementsAt(m.cluster.serverCount).needed
   const count = Math.max(nodes, ceil(needed / s.batch) * s.batch)
+  const { iops, load, limit } = requirementsAt(count)
   if (count > 512) return failed(`${limit} needs ${count} nodes (limit 512)`)
   const switches = Math.max(
     m.cluster.switchCount,
@@ -265,7 +300,7 @@ function sizeServers(
             bufferDwpd: bufferRaw ? load.bufferTB / (count * bufferRaw) : 0,
           }
         : undefined,
-    capacity: capacity * count,
+    capacity: r.effectiveCapacityTB,
     read: read * count,
     iops: iops * count,
     limit: count > needed ? "Batch / prior order" : limit,
@@ -450,6 +485,13 @@ export function project(
     creditTotal += credit + exitCredit
     pv += discounted
     years.push({
+      ...(m.workload.protectionScheme === "dynamic" &&
+      "protectionDataShards" in r
+        ? {
+            capacityEc: `${r.protectionDataShards}+${r.protectionParityShards}`,
+          }
+        : {}),
+      ...(d.buffer?.ec ? { bufferEc: `${bufferDataShards(count)}+2` } : {}),
       year: i + 1,
       demand,
       capacity,

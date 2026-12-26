@@ -125,6 +125,9 @@ export function risks(plan: Plan, results: Result[]) {
       ? "Check pricing and performance sources for " +
         unchecked.map((d) => d.name).join(", ")
       : "",
+    plan.designs.some((d) => d.model.workload.protectionScheme === "dynamic")
+      ? "Dynamic EC assumes one failure domain per node and full rebalancing. Validate stripe widths, reserved space and drive endurance with the actual workload."
+      : "",
     plan.designs.some((d) => d.buffer && d.buffer.destagePercent !== 100)
       ? "Validate forwarded writes against measured traffic before protection. Check both SSD endurance ratings."
       : "",
@@ -205,10 +208,18 @@ export function report(
               formatCurrency(r.unit, 2) + "/TBe/mo",
               (r.design.jbod ? "hosts " : "nodes ") +
                 r.years.map((y) => y.nodes).join(" → "),
+              ...(r.years[0]?.capacityEc
+                ? [
+                    "dynamic capacity EC " +
+                      r.years.map((y) => y.capacityEc).join(" → "),
+                  ]
+                : []),
               ...(r.design.buffer
                 ? [
-                    "buffer copies " +
-                      r.design.buffer.copies +
+                    (r.design.buffer.ec
+                      ? "buffer EC " +
+                        r.years.map((y) => y.bufferEc).join(" → ")
+                      : "buffer copies " + r.design.buffer.copies) +
                       ", " +
                       r.design.buffer.destagePercent +
                       "% forwarded before protection",
@@ -335,6 +346,8 @@ export function planCsv(plan: Plan, results: Result[]) {
       "IOPS",
       ...(plan.family === "ssd"
         ? [
+            "Dynamic capacity EC",
+            "Buffer EC",
             "Capacity writes TB/day",
             "Capacity DWPD required",
             "Buffer writes TB/day",
@@ -385,6 +398,8 @@ export function planCsv(plan: Plan, results: Result[]) {
         y.iops,
         ...(plan.family === "ssd"
           ? [
+              y.capacityEc ?? "",
+              y.bufferEc ?? "",
               y.endurance?.capacityTB ?? "",
               y.endurance?.capacityDwpd ?? "",
               y.endurance?.bufferTB ?? "",
@@ -426,7 +441,7 @@ export function planCsv(plan: Plan, results: Result[]) {
       plan.family === "hdd" ? "JBOD JSON" : "DWPD",
       ...(plan.family === "hdd" ? ["Topology reference"] : []),
       ...(plan.family === "ssd"
-        ? ["Buffer copies", "Buffer DWPD rating", "Forwarded writes %"]
+        ? ["Buffer copies or EC", "Buffer DWPD rating", "Forwarded writes %"]
         : []),
       "Measured GB/s/node",
       "Model JSON",
@@ -441,7 +456,7 @@ export function planCsv(plan: Plan, results: Result[]) {
       ...(d.jbod ? [reference(d.jbod)?.source ?? "Custom"] : []),
       ...(plan.family === "ssd"
         ? [
-            d.buffer?.copies ?? "",
+            d.buffer?.ec ? "Dynamic EC" : (d.buffer?.copies ?? ""),
             d.buffer?.dwpd ?? "",
             d.buffer?.destagePercent ?? "",
           ]

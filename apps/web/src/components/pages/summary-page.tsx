@@ -201,7 +201,8 @@ export function SummaryPage({
   const protectionLayout = getProtectionLayout(
     model.workload.protectionScheme,
     model.workload.dataShards,
-    model.workload.parityShards
+    model.workload.parityShards,
+    model.cluster.serverCount
   )
   const durability = calculateDurability(
     protectionLayout,
@@ -219,7 +220,8 @@ export function SummaryPage({
     const layout = getProtectionLayout(
       comparisonModel.workload.protectionScheme,
       comparisonModel.workload.dataShards,
-      comparisonModel.workload.parityShards
+      comparisonModel.workload.parityShards,
+      comparisonModel.cluster.serverCount
     )
     return calculateDurability(
       layout,

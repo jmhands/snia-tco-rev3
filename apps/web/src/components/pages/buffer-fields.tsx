@@ -65,13 +65,25 @@ export function BufferFields({ design: d, patch, add, full }: Props) {
             show otherwise. DWPD means full drive writes per day.
           </p>
           <div className="inputs">
-            <Numeric
-              label="Buffer copies"
-              value={buffer.copies}
-              min={1}
-              max={Math.min(count, 3)}
-              onChange={(copies) => change({ copies })}
-            />
+            <label>
+              Buffer protection
+              <select
+                value={buffer.ec ? "ec" : "copies"}
+                onChange={(e) => change({ ec: e.target.value === "ec" })}
+              >
+                <option value="copies">Copies</option>
+                <option value="ec">Dynamic EC · 6/8/10 + 2</option>
+              </select>
+            </label>
+            {!buffer.ec && (
+              <Numeric
+                label="Buffer copies"
+                value={buffer.copies}
+                min={1}
+                max={Math.min(count, 3)}
+                onChange={(copies) => change({ copies })}
+              />
+            )}
             <Numeric
               label="Buffer SSD · DWPD"
               value={buffer.dwpd}

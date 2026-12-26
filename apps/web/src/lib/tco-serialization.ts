@@ -169,11 +169,14 @@ export function sanitizeModel(input: unknown): TcoModel {
     rawWorkload.protectionScheme === "mirror" ||
     rawWorkload.protectionScheme === "raid5" ||
     rawWorkload.protectionScheme === "raid6" ||
+    rawWorkload.protectionScheme === "dynamic" ||
     rawWorkload.protectionScheme === "erasure"
       ? rawWorkload.protectionScheme
       : base.workload.protectionScheme
   const failureDomain: FailureDomain =
-    rawWorkload.failureDomain === "server" ? "server" : "drive"
+    protectionScheme === "dynamic" || rawWorkload.failureDomain === "server"
+      ? "server"
+      : "drive"
 
   const rawOpex =
     raw.opex && typeof raw.opex === "object"

@@ -385,7 +385,7 @@ The application stores the active model and user-saved scenarios as validated JS
 
 ## Planner v2
 
-The SSD planner starts with three NVMe designs. The HDD planner starts with five [OCP layouts](HDD-ARCHITECTURES.md) and supports custom expandable shelves. Rankings, settings, links, reports and exports are scoped to one family. **Compare SSD and HDD** is a temporary view that reruns both families with the selected plan's requirements and first design's facility rates. V1 imports keep SSD snapshots in the SSD planner and preserve a downloadable version of the legacy plan. Integrated HDD nodes cannot be automatically mapped to external shelves.
+The SSD planner starts with five NVMe designs. The HDD planner starts with five [OCP layouts](HDD-ARCHITECTURES.md) and supports custom expandable shelves. Rankings, settings, links, reports and exports are scoped to one family. **Compare SSD and HDD** is a temporary view that reruns both families with the selected plan's requirements and first design's facility rates. V1 imports keep SSD snapshots in the SSD planner and preserve a downloadable version of the legacy plan. Integrated HDD nodes cannot be automatically mapped to external shelves.
 
 **Calculator** opens the fixed configuration summary. The **Planner** tab opens **Compare** with the three Simple inputs. **Plan inputs** opens Advanced by default. Simple and Advanced are views of the same plan. Simple edits only year-one capacity, sequential read GB/s and random IOPS. With a custom demand schedule, changing year one preserves all later years. Hidden lifecycle assumptions, performance constraints and pricing continue to apply.
 
@@ -398,10 +398,34 @@ Each planner recalculates installed node counts. It uses each design's server, m
 ### Sizing
 
 - Demand grows once at the start of each year or follows the custom TBe schedule. All-upfront uses peak demand for every purchase decision. The recurring calculation uses the fleet in service each year. Purchases are rounded up to the requested batch. Existing nodes remain online during dips. Lead time shifts the order month relative to launch month zero.
-- Take the largest node count required for capacity, shard placement, sequential reads, random IOPS, sustained daily writes or SSD endurance. Node-level placement requires at least one server per shard. Drive-level placement requires enough capacity drives for a full set. This is a placement screen, not a simulation of individual stripes. Parity is a minimum shard count. The separate editor durability estimate retains its independent-failure assumptions.
+- Take the largest node count required for capacity, shard placement, sequential reads, random IOPS, sustained daily writes or SSD endurance. Fixed node-level placement requires at least one server per shard. The one-shard constraint excludes dynamic EC designs. Drive-level placement requires enough capacity drives for a full set. This is a placement screen, not a simulation of individual stripes. Parity is a minimum shard count. The separate editor durability estimate retains its independent-failure assumptions.
 - Read GB/s uses the lower of the capacity-tier read sum and negotiated host links. A measured per-node read rate replaces the media estimate, still capped by host links. Writes use capacity-tier media speed divided by the protection factor. Rebuild reserve derates both. Cache bursts are excluded from back-end ceilings. These limits omit controller and protocol overhead, contention, write amplification beyond protection and tail behavior. Validate with benchmarks.
 - Mixed IOPS uses the lowest ceiling implied by media IOPS adjusted for write fraction and protection, read and write rates divided by their respective traffic fractions and block size, and host bandwidth. Sequential and random targets are separate tests. A p99 constraint requires measured latency for the candidate. Daily writes test sustained media bandwidth and, for SSD capacity tiers, rated drive writes per day times raw TB divided by the protection factor. A dedicated write buffer enables a second endurance check.
 - Increase switches for host ports, then try balanced and packed switch layouts and fit whole hosts to RU and power limits. These layouts are conservative heuristics. No claim of optimal packing, site redundancy or uplink oversubscription is made. Missing required measurements, over-budget power or racks, impossible placement, or needing more than 512 nodes excludes a design from ranking.
+
+### SSD system presets
+
+Both presets start at 10,000 TBe of demand with 90% fill and 1× reduction. Calculator uses fixed node counts. Planner solves for the smallest eligible fleet for each year. Use the preset selector in Plan inputs to include the device ratings and write policy. A plain Calculator import carries the hardware and capacity protection only.
+
+| Per node | VAST-like EBox · QLC + SLC | Performance TLC · AI cache |
+| --- | --- | --- |
+| Capacity | 9 × 61.44 TB QLC, 552.96 TB raw | 16 × 12.8 TB TLC, 204.8 TB raw |
+| Persistent write buffer | 3 × 1.6 TB SLC, outside usable capacity | None. The AI working set occupies the TLC pool |
+| Chassis and host links | 1U, 64 cores, 384 GB, 2 × 400G | 2U, 96 cores, 1,024 GB, 4 × 400G |
+| Estimated chassis and media prices | $25,000 plus $160/TB QLC and $1,000/TB SLC | $45,000 plus $400/TB TLC |
+| Capacity protection | Dynamic EC | Fixed 8+2 across nodes |
+| Year-one nodes at example demand | 23 | 68 |
+
+The [VAST Gen 2 1U12 configuration](https://docs.vastdata.com/reference/docs/gigabyte-gen2-ebox-1u12drive) supports this drive layout. The [Solidigm P5336 brief](https://www.solidigm.com/content/dam/solidigm/en/site/products/technology/p5336-product-brief/documents/Solidigm-D5P5336-ProductBrief.pdf) gives 0.58 DWPD for aligned 16 KiB writes at 61.44 TB. Verify alignment and actual QLC writes before using that endurance budget. The [P5810](https://www.solidigm.com/products/data-center/d7/p5810.html) example assumes 50 DWPD. The AI node uses [Micron 9550 MAX](https://in.micron.com/content/dam/micron/global/public/products/data-sheet/ssd/9550-nvme-ssd-tech-prod-spec.pdf) figures for 12.8 TB, including 70,080 TBW over five years, equivalent to 3 DWPD. Capacity-drive IOPS use 4 KiB 70/30 mixed figures as estimates. The buffer uses random write IOPS. These ceilings, duty cycles, prices, software fees and power inputs are starting assumptions. No cache hit rate or AI training speedup is credited.
+
+#### Dynamic EC
+
+This model combines the [VAST stripe width limit](https://www.vastdata.com/blog/bringing-rack-level-resilience-to-vast-part-one) and [failure-domain placement and write-buffer layouts](https://www.vastdata.com/blog/bringing-rack-level-resilience-vast-part-two). It assumes one independent domain per node, at least eight nodes, two distinct capacity drives per participating node and one domain omitted per stripe for recovery. The omitted domain rotates across stripes. Its drives still contribute capacity.
+
+- For N nodes the stripe width is min(150, 2 × (N − 1)). Four shards hold parity. The usable fraction before data reduction and fill is (width − 4) / width.
+- At 23 nodes the stripe is 40+4. At 32 nodes it is 58+4. At 76 or more it is 146+4. Planner checks capacity and write constraints at each proposed width and uses the actual fleet after batch rounding and earlier purchases.
+- SLC data uses the widest modeled double-parity stripe that fits one shard per node. The choices are 6+2 at 8–9 nodes, 8+2 at 10–11 and 10+2 at 12 or more. This approximates full stripes. The buffer receives 1.2 times the host data at 10+2. Forwarding starts at 100%.
+- Annual sizing assumes full rebalancing. Grouped rack domains, stripe padding, metadata triplication traffic, distributed spare capacity and transitional rebuild states require site-specific adjustments. The durability estimate considers independent drive failures only. Confirm actual capacity and stripe policy with the vendor.
 
 ### Solid-state write endurance
 
@@ -411,7 +435,7 @@ The [VAST architecture white paper](https://www.vastdata.com/whitepaper) describ
 
 Set host TB/day under Workload and placement. A positive workload requires rated drive writes per day (DWPD) for both active SSD tiers. Zero skips the daily endurance check. For a daily host load H, write copies C, forwarded fraction F and protection factor P, the planner uses these quantities.
 
-- Buffer TB/day = H × C. Copies must fit on distinct buffer devices in each node.
+- With copies, buffer TB/day = H × C. Copies must fit on distinct buffer devices in each node. With buffer EC, multiply H by the buffer stripe width divided by its data shards instead.
 - Capacity TB/day = H × F × P. Forwarded writes default to 100%. Use the ratio before protection, including any measured coalescing or extra rewrites. No additional data reduction or internal NAND multiplier applies.
 - Required DWPD for each tier = tier TB/day divided by that tier's installed raw TB. Size to the largest constraint including host bandwidth, each tier's sustained write bandwidth and each tier's endurance. The mixed random IOPS screen also checks the buffer's replicated traffic and retains the capacity-tier ceiling without assuming cache hits.
 

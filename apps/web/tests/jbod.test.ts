@@ -45,7 +45,7 @@ describe("Independent planners", () => {
   it("preserves each family through sharing and rejects mixed plans", () => {
     const a = defaultPlan(),
       b = defaultPlan("hdd")
-    expect(a.designs.length).toBe(3)
+    expect(a.designs.length).toBe(5)
     expect(b.designs.length).toBe(5)
     for (const p of [a, b]) {
       const copy = decodePlan(encodePlan(p))
@@ -67,7 +67,7 @@ describe("Independent planners", () => {
     h.settings.read = 80
     const before = JSON.stringify([s, h])
     const rows = compareFamilies(s, h)
-    expect(rows).toHaveLength(8)
+    expect(rows).toHaveLength(10)
     for (const r of rows) expect(r.years).toHaveLength(2)
     const t = rows.find((r) => r.design.id === "meta7")!
     expect(t.total.internet).toBeGreaterThan(0)

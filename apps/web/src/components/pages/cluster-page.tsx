@@ -1,3 +1,4 @@
+import { MIN_EC_NODES } from "@/lib/durability"
 import { useState } from "react"
 import {
   AlertTriangleIcon,
@@ -172,7 +173,11 @@ export function ClusterPage({
                   label="Server count"
                   description={`Deploys the ${model.server.name.toLowerCase()} configured in Server Config.`}
                   value={model.cluster.serverCount}
-                  min={1}
+                  min={
+                    model.workload.protectionScheme === "dynamic"
+                      ? MIN_EC_NODES
+                      : 1
+                  }
                   max={512}
                   step={1}
                   formatValue={(value) =>

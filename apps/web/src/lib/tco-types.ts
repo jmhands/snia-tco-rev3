@@ -35,7 +35,7 @@ export type DrivePreset = Omit<DriveConfig, "id"> & {
 }
 
 export const NVME_CAPACITY_STEPS = [
-  0.96, 1.92, 3.84, 7.68, 15.36, 30.72, 61.44, 122.88, 245.76,
+  0.96, 1.6, 1.92, 3.84, 7.68, 12.8, 15.36, 30.72, 61.44, 122.88, 245.76,
 ]
 export const HDD_CAPACITY_STEPS = [
   4, 8, 12, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36,

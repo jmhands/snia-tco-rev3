@@ -78,7 +78,7 @@ function loadWorkspace(): Workspace {
       const ssd = parsePlan(raw.ssd),
         hdd = parsePlan(raw.hdd)
       if (ssd.family !== "ssd" || hdd.family !== "hdd") throw Error()
-      const upgrade = !copyId && !raw.defaultsVersion
+      const upgrade = !copyId && (raw.defaultsVersion ?? 1) < 3
       return {
         ssd: upgrade ? upgradeReferencePlan(ssd) : ssd,
         hdd: upgrade ? upgradeReferencePlan(hdd) : hdd,
@@ -252,7 +252,7 @@ export function App() {
     try {
       storage().setItem(
         PLAN_KEY,
-        JSON.stringify({ ...work, defaultsVersion: 2 })
+        JSON.stringify({ ...work, defaultsVersion: 3 })
       )
     } catch {
       toast.error("Cannot save plan. Export JSON to keep your edits.")

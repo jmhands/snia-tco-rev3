@@ -1,4 +1,5 @@
-export type ProtectionScheme = "mirror" | "raid5" | "raid6" | "erasure"
+export type ProtectionScheme =
+  "mirror" | "raid5" | "raid6" | "erasure" | "dynamic"
 export type FailureDomain = "drive" | "server"
 
 export type ProtectionLayout = {
@@ -42,11 +43,42 @@ const clampInteger = (value: number, minimum: number, maximum: number) =>
     maximum
   )
 
+// EBox-style estimate: one independent domain per node, two capacity
+// strips per participating domain, one domain omitted for recovery.
+export const MIN_EC_NODES = 8
+export function dynamicLayout(nodes: number): ProtectionLayout {
+  const totalShards = Math.min(150, 2 * (Math.max(MIN_EC_NODES, nodes) - 1))
+  const dataShards = totalShards - 4
+  return {
+    scheme: "dynamic",
+    dataShards,
+    parityShards: 4,
+    totalShards,
+    protectionFactor: totalShards / dataShards,
+    label: `Dynamic EC ${dataShards}+4`,
+  }
+}
+
+// All capacity and write constraints relax as stripes widen. Return 513
+// when no supported population can meet the target.
+export function minimumEcNodes(fits: (n: number) => boolean) {
+  let low = MIN_EC_NODES,
+    high = 513
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (fits(mid)) high = mid
+    else low = mid + 1
+  }
+  return low
+}
+
 export function getProtectionLayout(
   scheme: ProtectionScheme,
   dataShards: number,
-  configuredParityShards: number
+  configuredParityShards: number,
+  nodes = MIN_EC_NODES
 ): ProtectionLayout {
+  if (scheme === "dynamic") return dynamicLayout(nodes)
   const data = scheme === "mirror" ? 1 : clampInteger(dataShards, 2, 20)
   const parity =
     scheme === "mirror"
@@ -216,7 +248,13 @@ export function calculateDurability(
   let isTopologyValid = true
   let topologyWarning: string | null = null
 
-  if (totalDrives > 0 && totalDrives < layout.totalShards) {
+  if (layout.scheme === "dynamic") {
+    if (serverCount < MIN_EC_NODES || totalDrives < 2 * serverCount) {
+      isTopologyValid = false
+      topologyWarning =
+        "Dynamic EC requires at least eight nodes and two capacity drives per node in this model."
+    }
+  } else if (totalDrives > 0 && totalDrives < layout.totalShards) {
     isTopologyValid = false
     topologyWarning = `Layout requires ${layout.totalShards} shards (${layout.label}), but the cluster only deploys ${totalDrives} total drives.`
   } else if (failureDomain === "server" && serverCount < layout.totalShards) {

@@ -1,3 +1,4 @@
+import { ssdPresets, systemMedia } from "./ssd-presets"
 import {
   DEFAULT_DRIVE_ID,
   type DrivePreset,
@@ -96,6 +97,7 @@ export const DRIVE_PRESETS: DrivePreset[] = [
     randomIops: 360,
     summary: "2× IOPS dual-actuator SAS 24G nearline hard drive",
   },
+  ...systemMedia,
 ]
 
 export const DEFAULT_MODEL: TcoModel = {
@@ -117,7 +119,9 @@ export const DEFAULT_MODEL: TcoModel = {
   ],
   server: {
     name: "Storage server",
-    driveAllocations: [{ driveId: DEFAULT_DRIVE_ID, count: 24, role: "capacity" }],
+    driveAllocations: [
+      { driveId: DEFAULT_DRIVE_ID, count: 24, role: "capacity" },
+    ],
     cpuModel: "General-purpose x86",
     sockets: 1,
     coresPerSocket: 64,
@@ -175,7 +179,7 @@ export const DEFAULT_MODEL: TcoModel = {
   },
 }
 
-export const REFERENCE_SCENARIOS: SavedScenario[] = [
+export const LEGACY_SCENARIOS: SavedScenario[] = [
   {
     id: "preset-rev1-nvme",
     name: "Rev 1 Baseline (15.36 TB NVMe)",
@@ -358,4 +362,10 @@ export const REFERENCE_SCENARIOS: SavedScenario[] = [
       },
     },
   },
+]
+
+export const SSD_PRESETS = ssdPresets(DEFAULT_MODEL)
+export const REFERENCE_SCENARIOS: SavedScenario[] = [
+  ...LEGACY_SCENARIOS,
+  ...SSD_PRESETS,
 ]
